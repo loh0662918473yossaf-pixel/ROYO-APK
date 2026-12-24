@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">NOVA AI</string>
+    <string name="accessibility_service_label">NOVA AI Controller</string>
+    <string name="accessibility_service_description">يسمح لتطبيق NOVA AI بقراءة عناصر الشاشة وتنفيذ النقرات والتمرير وكتابة النصوص تلقائياً فقط عند طلب المستخدم وبموافقته.</string>
+    <string name="bubble_channel_name">الفقاعة العائمة - NOVA AI</string>
+    <string name="bubble_channel_description">تحكم سريع وإيقاف فوري لفقاعة NOVA العائمة فوق التطبيقات.</string>
+    <string name="bubble_notification_title">NOVA AI نشط</string>
+    <string name="bubble_notification_text">اضغط لفتح NOVA أو إيقاف الفقاعة العائمة.</string>
+    <string name="bubble_notification_stop">إيقاف</string>
+    <string name="nav_home">المساعد</string>
+    <string name="nav_tools">الأدوات</string>
+    <string name="nav_history">السجل</string>
+    <string name="nav_settings">الإعدادات</string>
+</resources>

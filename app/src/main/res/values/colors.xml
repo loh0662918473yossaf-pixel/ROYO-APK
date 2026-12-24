@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="nova_obsidian">#FF040914</color>
+    <color name="nova_surface">#FF0B1426</color>
+    <color name="nova_cyan">#FF00E5FF</color>
+    <color name="nova_blue">#FF2979FF</color>
+    <color name="nova_danger">#FFFF4D6D</color>
+    <color name="white">#FFFFFFFF</color>
+</resources>

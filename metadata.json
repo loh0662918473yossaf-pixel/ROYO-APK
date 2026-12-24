@@ -1,0 +1,6 @@
+{
+  "name": "NOVA AI",
+  "description": "Intelligent Android phone controller powered by AI tool calling, voice and text commands, Accessibility Service automation, and a floating overlay bubble.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
