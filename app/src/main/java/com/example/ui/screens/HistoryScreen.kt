@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -41,9 +45,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.CommandHistoryEntity
@@ -67,6 +70,7 @@ import java.util.Locale
 fun HistoryScreen(
     items: List<CommandHistoryEntity>,
     memories: List<SavedMemoryEntity>,
+    isArabic: Boolean = true,
     onRerunCommand: (String) -> Unit,
     onDeleteItem: (Long) -> Unit,
     onClearAll: () -> Unit,
@@ -77,7 +81,7 @@ fun HistoryScreen(
     var activeTab by remember { mutableStateOf("HISTORY") }
     var selectedFilter by remember { mutableStateOf("ALL") }
     var expandedId by remember { mutableStateOf<Long?>(null) }
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
 
     val filtered = remember(items, selectedFilter) {
         if (selectedFilter == "ALL") items else items.filter { it.status == selectedFilter }
@@ -98,17 +102,23 @@ fun HistoryScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (activeTab == "HISTORY") "سجل الأوامر والعمليات" else "ذاكرة NOVA المحفوظة",
+                    text = if (activeTab == "HISTORY") {
+                        if (isArabic) "سجل الأوامر والعمليات" else "Command & Task History"
+                    } else {
+                        if (isArabic) "ذاكرة NOVA المحفوظة" else "NOVA Saved Memory"
+                    },
                     style = MaterialTheme.typography.headlineMedium,
                     color = NovaTextPrimary
                 )
                 Text(
                     text = if (activeTab == "HISTORY") {
-                        "محفوظ محلياً على جهازك (${items.size} عملية)."
+                        if (isArabic) "محفوظ محلياً على جهازك (${items.size} عملية)."
+                        else "Stored locally on device (${items.size} tasks)."
                     } else {
-                        "العناوين والنتائج التي حفظها NOVA (${memories.size} عنصر)."
+                        if (isArabic) "العناوين والنتائج التي حفظها NOVA (${memories.size} عنصر)."
+                        else "Titles and results saved by NOVA (${memories.size} items)."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = NovaTextSecondary
@@ -119,14 +129,14 @@ fun HistoryScreen(
                     onClick = onClearAll,
                     modifier = Modifier.height(48.dp).testTag("clear_history_button")
                 ) {
-                    Text("مسح الكل", color = NovaDanger)
+                    Text(if (isArabic) "مسح الكل" else "Clear All", color = NovaDanger)
                 }
             } else if (activeTab == "MEMORY" && memories.isNotEmpty()) {
                 TextButton(
                     onClick = onClearAllMemories,
                     modifier = Modifier.height(48.dp).testTag("clear_memory_button")
                 ) {
-                    Text("مسح الذاكرة", color = NovaDanger)
+                    Text(if (isArabic) "مسح الذاكرة" else "Clear Memory", color = NovaDanger)
                 }
             }
         }
@@ -138,7 +148,7 @@ fun HistoryScreen(
             FilterChip(
                 selected = activeTab == "HISTORY",
                 onClick = { activeTab = "HISTORY" },
-                label = { Text("العمليات (${items.size})") },
+                label = { Text(if (isArabic) "العمليات (${items.size})" else "Tasks (${items.size})") },
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = NovaCyan.copy(alpha = 0.22f),
                     selectedLabelColor = NovaCyan,
@@ -150,7 +160,7 @@ fun HistoryScreen(
             FilterChip(
                 selected = activeTab == "MEMORY",
                 onClick = { activeTab = "MEMORY" },
-                label = { Text("الذاكرة (${memories.size})") },
+                label = { Text(if (isArabic) "الذاكرة (${memories.size})" else "Memory (${memories.size})") },
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = NovaSuccess.copy(alpha = 0.22f),
                     selectedLabelColor = NovaSuccess,
@@ -169,10 +179,10 @@ fun HistoryScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 listOf(
-                    "ALL" to "الكل",
-                    "COMPLETED" to "ناجح",
-                    "FAILED" to "فاشل",
-                    "CANCELLED" to "ملغي"
+                    "ALL" to if (isArabic) "الكل" else "All",
+                    "COMPLETED" to if (isArabic) "ناجح" else "Done",
+                    "FAILED" to if (isArabic) "فاشل" else "Failed",
+                    "CANCELLED" to if (isArabic) "ملغي" else "Stopped"
                 ).forEach { (key, label) ->
                     FilterChip(
                         selected = selectedFilter == key,
@@ -208,12 +218,16 @@ fun HistoryScreen(
                             modifier = Modifier.size(48.dp)
                         )
                         Text(
-                            text = "لا توجد عمليات مسجلة بعد",
+                            text = if (isArabic) "لا توجد عمليات مسجلة بعد" else "No tasks recorded yet",
                             style = MaterialTheme.typography.titleMedium,
                             color = NovaTextPrimary
                         )
                         Text(
-                            text = "كل أمر تنفذه عبر NOVA سيُحفظ هنا مع تفاصيل خطوات التحقق والنتائج.",
+                            text = if (isArabic) {
+                                "كل أمر تنفذه عبر NOVA سيُحفظ هنا مع تفاصيل خطوات التحقق والنتائج."
+                            } else {
+                                "Every command executed by NOVA is saved here with verification steps and results."
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = NovaTextSecondary
                         )
@@ -232,9 +246,9 @@ fun HistoryScreen(
                             else -> NovaTextSecondary
                         }
                         val statusLabel = when (entry.status) {
-                            "COMPLETED" -> "نجح"
-                            "FAILED" -> "فشل"
-                            "CANCELLED" -> "تم الإيقاف"
+                            "COMPLETED" -> if (isArabic) "نجح" else "Completed"
+                            "FAILED" -> if (isArabic) "فشل" else "Failed"
+                            "CANCELLED" -> if (isArabic) "تم الإيقاف" else "Stopped"
                             else -> entry.status
                         }
                         val isExpanded = expandedId == entry.id
@@ -264,7 +278,11 @@ fun HistoryScreen(
                                 color = NovaTextPrimary
                             )
                             Text(
-                                text = "${entry.stepCount} خطوة • ${entry.durationMs}ms • ${entry.providerName}",
+                                text = if (isArabic) {
+                                    "${entry.stepCount} خطوة • ${entry.durationMs}ms • ${entry.providerName}"
+                                } else {
+                                    "${entry.stepCount} steps • ${entry.durationMs}ms • ${entry.providerName}"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = NovaTextSecondary
                             )
@@ -282,9 +300,11 @@ fun HistoryScreen(
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Column(modifier = Modifier.padding(8.dp)) {
+                                                val retryLabel = if (stepObj.attempt > 1) {
+                                                    if (isArabic) " (محاولة ${stepObj.attempt})" else " (Attempt ${stepObj.attempt})"
+                                                } else ""
                                                 Text(
-                                                    text = "${idx + 1}. ${stepObj.title}" +
-                                                        if (stepObj.attempt > 1) " (محاولة ${stepObj.attempt})" else "",
+                                                    text = "${idx + 1}. ${stepObj.title}$retryLabel",
                                                     style = MaterialTheme.typography.labelLarge,
                                                     color = NovaTextPrimary,
                                                     fontWeight = FontWeight.SemiBold
@@ -322,7 +342,7 @@ fun HistoryScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Replay,
-                                        contentDescription = "إعادة تنفيذ الأمر",
+                                        contentDescription = if (isArabic) "إعادة تنفيذ الأمر" else "Re-run command",
                                         tint = NovaCyan
                                     )
                                 }
@@ -330,7 +350,7 @@ fun HistoryScreen(
                                 IconButton(onClick = { onDeleteItem(entry.id) }) {
                                     Icon(
                                         imageVector = Icons.Rounded.DeleteOutline,
-                                        contentDescription = "حذف السجل",
+                                        contentDescription = if (isArabic) "حذف السجل" else "Delete entry",
                                         tint = NovaDanger
                                     )
                                 }
@@ -355,12 +375,16 @@ fun HistoryScreen(
                             modifier = Modifier.size(48.dp)
                         )
                         Text(
-                            text = "ذاكرة NOVA فارغة حالياً",
+                            text = if (isArabic) "ذاكرة NOVA فارغة حالياً" else "NOVA memory is empty",
                             style = MaterialTheme.typography.titleMedium,
                             color = NovaTextPrimary
                         )
                         Text(
-                            text = "اطلب من NOVA مثل: «افتح يوتيوب وابحث عن أفضل ألعاب Android ثم افتح أول فيديو واحفظ اسمه» ليُحفظ العنوان هنا.",
+                            text = if (isArabic) {
+                                "اطلب من NOVA مثل: «افتح يوتيوب وابحث عن أفضل ألعاب Android ثم افتح أول فيديو واحفظ اسمه» ليُحفظ العنوان هنا."
+                            } else {
+                                "Try asking: \"Open YouTube and search for best Android games then open the first video and save its title\"."
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = NovaTextSecondary
                         )
@@ -396,7 +420,7 @@ fun HistoryScreen(
                             )
                             if (memory.queryContext.isNotBlank()) {
                                 Text(
-                                    text = "البحث: ${memory.queryContext}",
+                                    text = if (isArabic) "البحث: ${memory.queryContext}" else "Query: ${memory.queryContext}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = NovaTextSecondary
                                 )
@@ -406,11 +430,19 @@ fun HistoryScreen(
                                 horizontalArrangement = Arrangement.End
                             ) {
                                 IconButton(
-                                    onClick = { clipboard.setText(AnnotatedString(memory.title)) }
+                                    onClick = {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        cm.setPrimaryClip(ClipData.newPlainText("NOVA", memory.title))
+                                        Toast.makeText(
+                                            context,
+                                            if (isArabic) "تم نسخ العنوان" else "Title copied",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.ContentCopy,
-                                        contentDescription = "نسخ العنوان",
+                                        contentDescription = if (isArabic) "نسخ العنوان" else "Copy title",
                                         tint = NovaCyan
                                     )
                                 }
@@ -419,7 +451,7 @@ fun HistoryScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.DeleteOutline,
-                                        contentDescription = "حذف من الذاكرة",
+                                        contentDescription = if (isArabic) "حذف من الذاكرة" else "Delete memory",
                                         tint = NovaDanger
                                     )
                                 }

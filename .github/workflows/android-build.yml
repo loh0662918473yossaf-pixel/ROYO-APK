@@ -21,16 +21,16 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          cache: gradle
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
 
       - name: Install Android SDK Platform and Build Tools
         run: |
           yes | sdkmanager --licenses > /dev/null || true
           sdkmanager --install \
-            "platform-tools" \
             "platforms;android-37.0" \
             "build-tools;37.0.0"
 
@@ -53,11 +53,30 @@ jobs:
             fi
           fi
 
-      - name: Grant execute permission to Gradle wrapper
-        run: chmod +x ./gradlew
+      - name: Detect Gradle wrapper
+        id: check_wrapper
+        run: |
+          if [ -f ./gradlew ] && [ -f ./gradle/wrapper/gradle-wrapper.jar ]; then
+            echo "has_wrapper=true" >> "$GITHUB_OUTPUT"
+            chmod +x ./gradlew
+          else
+            echo "has_wrapper=false" >> "$GITHUB_OUTPUT"
+            echo "Gradle wrapper is missing; Gradle 9.3.1 will be installed automatically."
+          fi
+
+      - name: Set up Gradle 9.3.1 (fallback if wrapper missing)
+        if: steps.check_wrapper.outputs.has_wrapper == 'false'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
 
       - name: Build Debug APK with Gradle
-        run: ./gradlew :app:assembleDebug --stacktrace --no-daemon
+        run: |
+          if [ "${{ steps.check_wrapper.outputs.has_wrapper }}" = "true" ]; then
+            ./gradlew :app:assembleDebug --stacktrace --no-daemon
+          else
+            gradle :app:assembleDebug --stacktrace --no-daemon
+          fi
 
       - name: Verify Debug APK exists
         run: ls -lh app/build/outputs/apk/debug/app-debug.apk

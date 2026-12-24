@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -39,6 +40,39 @@ data class QuickDeviceTelemetry(
     val ringVolumePercent: Int = 50,
     val dndEnabled: Boolean = false
 )
+
+data class HistoryInsights(
+    val totalTasks: Int = 0,
+    val completedTasks: Int = 0,
+    val failedTasks: Int = 0,
+    val successRatePercent: Int = 0,
+    val avgDurationMs: Long = 0L,
+    val frequentCommands: List<String> = emptyList()
+)
+
+fun computeHistoryInsights(items: List<CommandHistoryEntity>): HistoryInsights {
+    if (items.isEmpty()) return HistoryInsights()
+    val completed = items.count { it.status == "COMPLETED" }
+    val failed = items.count { it.status == "FAILED" }
+    val rate = ((completed * 100f) / items.size).toInt().coerceIn(0, 100)
+    val avgDuration = items.map { it.durationMs }.average().toLong()
+    val frequent = items
+        .filter { it.status == "COMPLETED" && it.command.isNotBlank() }
+        .groupingBy { it.command.trim() }
+        .eachCount()
+        .entries
+        .sortedByDescending { it.value }
+        .map { it.key }
+        .take(5)
+    return HistoryInsights(
+        totalTasks = items.size,
+        completedTasks = completed,
+        failedTasks = failed,
+        successRatePercent = rate,
+        avgDurationMs = avgDuration,
+        frequentCommands = frequent
+    )
+}
 
 class NovaViewModel(application: Application) : AndroidViewModel(application) {
     private val container = (application as NovaApplication).container
@@ -51,6 +85,12 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
 
     val history: StateFlow<List<CommandHistoryEntity>> = container.historyRepository.allHistory
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val historyInsights: StateFlow<HistoryInsights> = history
+        .map { computeHistoryInsights(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HistoryInsights())
+
+    val totalToolsCount: Int = NovaToolType.entries.size
 
     val savedMemories: StateFlow<List<SavedMemoryEntity>> = container.memoryRepository.allMemories
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -133,10 +173,17 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
                     refreshSystemState()
                     val summaryLine = when (finalSession.status) {
                         SessionStatus.COMPLETED -> {
-                            val savedNote = finalSession.steps
-                                .lastOrNull { it.outputMessage.contains("تم حفظ") }
+                            val richNote = finalSession.steps
+                                .lastOrNull { step ->
+                                    val msg = step.outputMessage
+                                    msg.contains("تم حفظ") ||
+                                        msg.contains("تم نسخ") ||
+                                        msg.contains("تم فتح رابط") ||
+                                        msg.contains("Copied", ignoreCase = true) ||
+                                        msg.contains("Saved", ignoreCase = true)
+                                }
                                 ?.outputMessage
-                            savedNote ?: finalSession.summary
+                            richNote ?: finalSession.summary
                         }
                         SessionStatus.CANCELLED -> if (isAr) "تم إيقاف تنفيذ الأمر." else "Command stopped."
                         SessionStatus.FAILED -> {
@@ -328,6 +375,14 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setHapticFeedback(enabled: Boolean) {
         viewModelScope.launch { container.preferencesRepository.setHapticFeedback(enabled) }
+    }
+
+    fun setBubbleSizeDp(sizeDp: Int) {
+        viewModelScope.launch { container.preferencesRepository.setBubbleSizeDp(sizeDp) }
+    }
+
+    fun setBubbleOpacity(opacity: Float) {
+        viewModelScope.launch { container.preferencesRepository.setBubbleOpacity(opacity) }
     }
 
     override fun onCleared() {

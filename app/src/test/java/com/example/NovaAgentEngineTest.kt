@@ -270,4 +270,66 @@ class NovaAgentEngineTest {
             db.close()
         }
     }
+
+    @Test
+    fun `planner normalizes Arabic-Indic digits for brightness`() = runTest {
+        val planner = OfflineCommandPlannerRepository()
+        val plan = planner.planCommand(
+            userCommand = "ارفع السطوع إلى ٧٠%",
+            currentForegroundPackage = "",
+            visibleScreenText = "",
+            languageCode = "ar"
+        )
+        val brightness = plan.steps.firstOrNull { it.tool == NovaToolType.SET_BRIGHTNESS }
+        assertEquals("70", brightness?.params?.get("level"))
+    }
+
+    @Test
+    fun `planner handles copy share with confirmation and open url`() = runTest {
+        val planner = OfflineCommandPlannerRepository()
+
+        val sharePlan = planner.planCommand(
+            userCommand = "افتح يوتيوب وابحث عن أخبار التقنية ثم افتح أول فيديو وانسخ اسمه وشارك اسمه",
+            currentForegroundPackage = "",
+            visibleScreenText = "",
+            languageCode = "ar"
+        )
+        assertTrue(sharePlan.steps.any { it.tool == NovaToolType.COPY_TEXT })
+        val shareStep = sharePlan.steps.firstOrNull { it.tool == NovaToolType.SHARE_TEXT }
+        assertEquals(RiskLevel.SENSITIVE, shareStep?.riskLevel)
+
+        val urlPlan = planner.planCommand(
+            userCommand = "open https://developer.android.com",
+            currentForegroundPackage = "",
+            visibleScreenText = "",
+            languageCode = "en"
+        )
+        assertTrue(urlPlan.steps.any { it.tool == NovaToolType.OPEN_URL })
+    }
+
+    @Test
+    fun `planner supports global actions and computes history insights`() = runTest {
+        val planner = OfflineCommandPlannerRepository()
+        val notifPlan = planner.planCommand(
+            userCommand = "افتح الإشعارات",
+            currentForegroundPackage = "",
+            visibleScreenText = "",
+            languageCode = "ar"
+        )
+        val notifStep = notifPlan.steps.firstOrNull { it.tool == NovaToolType.GLOBAL_ACTION }
+        assertEquals("notifications", notifStep?.params?.get("action"))
+
+        val history = listOf(
+            CommandHistoryEntity(command = "افتح يوتيوب", summary = "ok", status = "COMPLETED", providerName = "Offline", isPlaceholderAi = true, stepCount = 1, stepsJson = "[]", durationMs = 200L),
+            CommandHistoryEntity(command = "افتح يوتيوب", summary = "ok", status = "COMPLETED", providerName = "Offline", isPlaceholderAi = true, stepCount = 1, stepsJson = "[]", durationMs = 400L),
+            CommandHistoryEntity(command = "ارفع السطوع", summary = "err", status = "FAILED", providerName = "Offline", isPlaceholderAi = true, stepCount = 1, stepsJson = "[]", durationMs = 300L)
+        )
+        val insights = com.example.ui.viewmodel.computeHistoryInsights(history)
+        assertEquals(3, insights.totalTasks)
+        assertEquals(2, insights.completedTasks)
+        assertEquals(1, insights.failedTasks)
+        assertEquals(66, insights.successRatePercent)
+        assertEquals(300L, insights.avgDurationMs)
+        assertEquals("افتح يوتيوب", insights.frequentCommands.first())
+    }
 }

@@ -410,4 +410,99 @@ class SystemControlTools(private val context: Context) {
             )
         }
     }
+
+    fun copyToClipboard(text: String): ToolResult {
+        val clean = text.trim()
+        if (clean.isEmpty()) {
+            return ToolResult(
+                success = false,
+                messageAr = "لا يوجد نص صالح للنسخ إلى الحافظة.",
+                messageEn = "No text available to copy."
+            )
+        }
+        return try {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("NOVA AI", clean))
+            ToolResult(
+                success = true,
+                messageAr = "تم نسخ النص إلى الحافظة بنجاح.",
+                messageEn = "Copied text to clipboard.",
+                detail = clean
+            )
+        } catch (e: Exception) {
+            ToolResult(
+                success = false,
+                messageAr = "تعذر النسخ إلى الحافظة: ${e.localizedMessage}",
+                messageEn = "Failed to copy to clipboard: ${e.localizedMessage}"
+            )
+        }
+    }
+
+    fun shareText(text: String): ToolResult {
+        val clean = text.trim()
+        if (clean.isEmpty()) {
+            return ToolResult(
+                success = false,
+                messageAr = "لا يوجد نص جاهز للمشاركة.",
+                messageEn = "No text ready to share."
+            )
+        }
+        return try {
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, clean)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(
+                Intent.createChooser(shareIntent, "مشاركة عبر NOVA")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            ToolResult(
+                success = true,
+                messageAr = "تم فتح قائمة المشاركة بالنص الجاهز.",
+                messageEn = "Opened Share sheet with text.",
+                detail = clean
+            )
+        } catch (e: Exception) {
+            ToolResult(
+                success = false,
+                messageAr = "تعذر فتح قائمة المشاركة: ${e.localizedMessage}",
+                messageEn = "Failed to open Share sheet: ${e.localizedMessage}"
+            )
+        }
+    }
+
+    fun openWebsite(rawUrl: String): ToolResult {
+        val trimmed = rawUrl.trim().trimEnd('.', '،', ',')
+        if (trimmed.isEmpty()) {
+            return ToolResult(
+                success = false,
+                messageAr = "الرابط غير صالح.",
+                messageEn = "Invalid URL."
+            )
+        }
+        val normalized = when {
+            trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+            trimmed.startsWith("http://", ignoreCase = true) -> trimmed
+            else -> "https://$trimmed"
+        }
+        return try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(normalized)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            ToolResult(
+                success = true,
+                messageAr = "تم فتح الموقع: $normalized",
+                messageEn = "Opened website: $normalized",
+                detail = normalized
+            )
+        } catch (e: Exception) {
+            ToolResult(
+                success = false,
+                messageAr = "تعذر فتح الموقع: ${e.localizedMessage}",
+                messageEn = "Failed to open website: ${e.localizedMessage}"
+            )
+        }
+    }
 }

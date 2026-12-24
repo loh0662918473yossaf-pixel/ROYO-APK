@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -42,6 +44,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -93,16 +96,26 @@ import com.example.ui.theme.NovaTextMuted
 import com.example.ui.theme.NovaTextPrimary
 import com.example.ui.theme.NovaTextSecondary
 import com.example.ui.theme.NovaWarning
+import com.example.controller.StepStatus
 import com.example.voice.VoiceUiState
 
-private val QUICK_COMMANDS = listOf(
+private val QUICK_COMMANDS_AR = listOf(
     "افتح يوتيوب وابحث عن أفضل ألعاب Android ثم افتح أول فيديو واحفظ اسمه",
-    "افتح الإعدادات ثم قسم الشاشة ثم ارفع السطوع إلى 70%",
+    "افتح الإعدادات ثم قسم الشاشة ثم ارفع السطوع إلى ٧٠%",
     "فعّل وضع عدم الإزعاج",
     "ماذا حفظت؟",
     "اقرأ الشاشة الحالية",
     "افتح Free Fire",
     "اكتب رسالة إلى صديقي"
+)
+
+private val QUICK_COMMANDS_EN = listOf(
+    "Open YouTube and search for best Android games then open the first video and save its title",
+    "Open Settings then Display then raise brightness to 70%",
+    "Enable Do Not Disturb",
+    "What did you save?",
+    "Read the current screen",
+    "Open notifications"
 )
 
 @Composable
@@ -111,6 +124,8 @@ fun HomeScreen(
     session: ExecutionSessionState,
     taskContext: AgentTaskContext,
     savedMemoryCount: Int,
+    learnedCommands: List<String> = emptyList(),
+    isArabic: Boolean = true,
     voiceState: VoiceUiState,
     voiceRms: Float,
     permissions: NovaPermissionsSnapshot,
@@ -203,7 +218,7 @@ fun HomeScreen(
                                         color = NovaTextPrimary
                                     )
                                     Text(
-                                        text = "وكيل التحكم الذكي بالهاتف",
+                                        text = if (isArabic) "وكيل التحكم الذكي بالهاتف" else "Intelligent Phone Control Agent",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = NovaCyan
                                     )
@@ -227,12 +242,16 @@ fun HomeScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.BubbleChart,
-                                            contentDescription = "الفقاعة العائمة",
+                                            contentDescription = if (isArabic) "الفقاعة العائمة" else "Floating Bubble",
                                             tint = if (bubbleRunning) NovaCyan else NovaTextPrimary,
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Text(
-                                            text = if (bubbleRunning) "الفقاعة نشطة" else "تفعيل الفقاعة",
+                                            text = if (bubbleRunning) {
+                                                if (isArabic) "الفقاعة نشطة" else "Bubble On"
+                                            } else {
+                                                if (isArabic) "تفعيل الفقاعة" else "Enable Bubble"
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = if (bubbleRunning) NovaCyan else NovaTextPrimary
                                         )
@@ -245,7 +264,11 @@ fun HomeScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 StatusPill(
-                                    text = if (permissions.accessibilityEnabled) "Accessibility نشطة" else "تفعيل Accessibility",
+                                    text = if (permissions.accessibilityEnabled) {
+                                        if (isArabic) "Accessibility نشطة" else "Accessibility On"
+                                    } else {
+                                        if (isArabic) "تفعيل Accessibility" else "Enable Accessibility"
+                                    },
                                     color = if (permissions.accessibilityEnabled) NovaSuccess else NovaWarning,
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
@@ -254,12 +277,16 @@ fun HomeScreen(
                                         }
                                 )
                                 StatusPill(
-                                    text = "${permissions.readyCount}/${permissions.totalCount} صلاحيات",
+                                    text = if (isArabic) {
+                                        "${permissions.readyCount}/${permissions.totalCount} صلاحيات"
+                                    } else {
+                                        "${permissions.readyCount}/${permissions.totalCount} Perms"
+                                    },
                                     color = NovaCyan
                                 )
                                 if (savedMemoryCount > 0) {
                                     StatusPill(
-                                        text = "$savedMemoryCount بالذاكرة",
+                                        text = if (isArabic) "$savedMemoryCount بالذاكرة" else "$savedMemoryCount Saved",
                                         color = NovaSuccess
                                     )
                                 }
@@ -284,12 +311,16 @@ fun HomeScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Info,
-                            contentDescription = "تنبيه الذكاء الاصطناعي",
+                            contentDescription = if (isArabic) "تنبيه الذكاء الاصطناعي" else "AI notice",
                             tint = NovaWarning,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "وكيل الأوامر المحلي (تجريبي): يتطلب ربط Gemini السحابي تفعيل Firebase AI Logic. محرك التنفيذ (Observe → Think → Act → Verify) والتحكم بالهاتف وقراءة الشاشة والذاكرة تعمل فعلياً.",
+                            text = if (isArabic) {
+                                "وكيل الأوامر المحلي (تجريبي): يتطلب ربط Gemini السحابي تفعيل Firebase AI Logic. محرك التنفيذ (Observe → Think → Act → Verify) والتحكم بالهاتف وقراءة الشاشة والذاكرة تعمل فعلياً."
+                            } else {
+                                "Local Command Agent (Experimental): Cloud Gemini requires Firebase AI Logic. The Observe → Think → Act → Verify loop, phone controls, screen reader, and memory work on-device."
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = NovaTextPrimary
                         )
@@ -313,13 +344,13 @@ fun HomeScreen(
                     )
 
                     val orbCaption = when (voiceState) {
-                        is VoiceUiState.Listening -> "جارٍ الاستماع لأمرك الآن..."
+                        is VoiceUiState.Listening -> if (isArabic) "جارٍ الاستماع لأمرك الآن..." else "Listening for your command..."
                         is VoiceUiState.Partial -> voiceState.text
                         is VoiceUiState.Error -> voiceState.message
                         is VoiceUiState.Idle -> if (isExecuting) {
-                            "المرحلة الحالية: ${session.currentPhase.labelAr}"
+                            if (isArabic) "المرحلة الحالية: ${session.currentPhase.labelAr}" else "Phase: ${session.currentPhase.labelEn}"
                         } else {
-                            "اضغط للتحدث مع NOVA بالعربية أو الإنجليزية"
+                            if (isArabic) "اضغط للتحدث مع NOVA بالعربية أو الإنجليزية" else "Tap to speak with NOVA in English or Arabic"
                         }
                     }
                     Text(
@@ -385,7 +416,11 @@ fun HomeScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = "خطة التنفيذ (${session.steps.size} خطوة)",
+                                    text = if (isArabic) {
+                                        "خطة التنفيذ (${session.steps.size} خطوة)"
+                                    } else {
+                                        "Execution Plan (${session.steps.size} steps)"
+                                    },
                                     style = MaterialTheme.typography.titleMedium,
                                     color = NovaTextPrimary
                                 )
@@ -407,12 +442,12 @@ fun HomeScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Stop,
-                                            contentDescription = "إيقاف",
+                                            contentDescription = if (isArabic) "إيقاف" else "Stop",
                                             tint = NovaDanger,
                                             modifier = Modifier.size(15.dp)
                                         )
                                         Text(
-                                            text = "إيقاف",
+                                            text = if (isArabic) "إيقاف" else "Stop",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = NovaDanger
                                         )
@@ -420,6 +455,33 @@ fun HomeScreen(
                                 }
                             }
                         }
+
+                        val completedCount = session.steps.count {
+                            it.status == StepStatus.SUCCESS || it.status == StepStatus.FAILED || it.status == StepStatus.CANCELLED
+                        }
+                        val targetProgress = if (session.steps.isNotEmpty()) {
+                            completedCount.toFloat() / session.steps.size.toFloat()
+                        } else 0f
+                        val animatedProgress by animateFloatAsState(
+                            targetValue = targetProgress.coerceIn(0f, 1f),
+                            animationSpec = tween(durationMillis = 320),
+                            label = "plan_progress"
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        LinearProgressIndicator(
+                            progress = { animatedProgress },
+                            color = when (session.status) {
+                                SessionStatus.FAILED -> NovaDanger
+                                SessionStatus.COMPLETED -> NovaSuccess
+                                SessionStatus.AWAITING_CONFIRMATION -> NovaWarning
+                                else -> NovaCyan
+                            },
+                            trackColor = NovaObsidian.copy(alpha = 0.6f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(50))
+                        )
 
                         if (!isExecuting) {
                             Spacer(modifier = Modifier.height(8.dp))
@@ -465,11 +527,54 @@ fun HomeScreen(
                 }
             }
 
+            // Learned frequent commands from real Room history
+            if (learnedCommands.isNotEmpty()) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = if (isArabic) "أوامرك الأكثر استخداماً" else "Your Frequent Commands",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = NovaSuccess
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            learnedCommands.forEach { cmd ->
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = NovaSuccess.copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, NovaSuccess.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .clickable { onSubmitCommand(cmd) }
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(horizontal = 14.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = cmd,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = NovaSuccess,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Quick Compound Command Suggestions
             item {
+                val quickCommands = if (isArabic) QUICK_COMMANDS_AR else QUICK_COMMANDS_EN
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "أوامر ذكية متعددة الخطوات",
+                        text = if (isArabic) "أوامر ذكية متعددة الخطوات" else "Smart Multi-Step Commands",
                         style = MaterialTheme.typography.labelLarge,
                         color = NovaTextSecondary
                     )
@@ -479,7 +584,7 @@ fun HomeScreen(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        QUICK_COMMANDS.forEach { cmd ->
+                        quickCommands.forEach { cmd ->
                             Surface(
                                 shape = RoundedCornerShape(50),
                                 color = NovaGlassFill,
@@ -524,7 +629,11 @@ fun HomeScreen(
                 onValueChange = { inputText = it },
                 placeholder = {
                     Text(
-                        text = "مثال: افتح يوتيوب وابحث عن ألعاب Android ثم افتح أول فيديو",
+                        text = if (isArabic) {
+                            "مثال: افتح يوتيوب وابحث عن ألعاب Android ثم افتح أول فيديو"
+                        } else {
+                            "Ex: Open YouTube and search Android games then open first video"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = NovaTextMuted,
                         maxLines = 1,
@@ -566,7 +675,7 @@ fun HomeScreen(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Mic,
-                    contentDescription = "إدخال صوتي",
+                    contentDescription = if (isArabic) "إدخال صوتي" else "Voice input",
                     tint = if (isListening) NovaObsidian else NovaCyan
                 )
             }
@@ -585,7 +694,7 @@ fun HomeScreen(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.Send,
-                    contentDescription = "إرسال الأمر",
+                    contentDescription = if (isArabic) "إرسال الأمر" else "Send command",
                     tint = NovaObsidian
                 )
             }

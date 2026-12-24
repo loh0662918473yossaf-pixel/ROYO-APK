@@ -86,16 +86,17 @@ private const val ROUTE_SETTINGS = "nova_settings"
 private data class NovaDestination(
     val route: String,
     val labelRes: Int,
+    val labelEn: String,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector,
     val testTag: String
 )
 
 private val NOVA_DESTINATIONS = listOf(
-    NovaDestination(ROUTE_HOME, R.string.nav_home, Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome, "nav_home"),
-    NovaDestination(ROUTE_TOOLS, R.string.nav_tools, Icons.Rounded.GridView, Icons.Outlined.GridView, "nav_tools"),
-    NovaDestination(ROUTE_HISTORY, R.string.nav_history, Icons.Rounded.History, Icons.Outlined.History, "nav_history"),
-    NovaDestination(ROUTE_SETTINGS, R.string.nav_settings, Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings")
+    NovaDestination(ROUTE_HOME, R.string.nav_home, "NOVA", Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome, "nav_home"),
+    NovaDestination(ROUTE_TOOLS, R.string.nav_tools, "Tools", Icons.Rounded.GridView, Icons.Outlined.GridView, "nav_tools"),
+    NovaDestination(ROUTE_HISTORY, R.string.nav_history, "History", Icons.Rounded.History, Icons.Outlined.History, "nav_history"),
+    NovaDestination(ROUTE_SETTINGS, R.string.nav_settings, "Status", Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings")
 )
 
 class MainActivity : ComponentActivity() {
@@ -151,9 +152,11 @@ private fun NovaAppRoot(
     val screenNodes by viewModel.screenNodes.collectAsStateWithLifecycle()
     val installedApps by viewModel.installedApps.collectAsStateWithLifecycle()
     val history by viewModel.history.collectAsStateWithLifecycle()
+    val historyInsights by viewModel.historyInsights.collectAsStateWithLifecycle()
     val savedMemories by viewModel.savedMemories.collectAsStateWithLifecycle()
     val taskContext by viewModel.taskContext.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val isArabic = settings.languageCode != "en"
 
     val micLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -240,18 +243,19 @@ private fun NovaAppRoot(
                         ) {
                             NOVA_DESTINATIONS.forEach { dest ->
                                 val selected = currentRoute == dest.route
+                                val labelText = if (isArabic) stringResource(dest.labelRes) else dest.labelEn
                                 NavigationBarItem(
                                     selected = selected,
                                     onClick = { navigateTo(dest.route) },
                                     icon = {
                                         Icon(
                                             imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                            contentDescription = stringResource(dest.labelRes)
+                                            contentDescription = labelText
                                         )
                                     },
                                     label = {
                                         Text(
-                                            text = stringResource(dest.labelRes),
+                                            text = labelText,
                                             style = MaterialTheme.typography.labelSmall
                                         )
                                     },
@@ -281,18 +285,19 @@ private fun NovaAppRoot(
                         ) {
                             NOVA_DESTINATIONS.forEach { dest ->
                                 val selected = currentRoute == dest.route
+                                val labelText = if (isArabic) stringResource(dest.labelRes) else dest.labelEn
                                 NavigationRailItem(
                                     selected = selected,
                                     onClick = { navigateTo(dest.route) },
                                     icon = {
                                         Icon(
                                             imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                            contentDescription = stringResource(dest.labelRes)
+                                            contentDescription = labelText
                                         )
                                     },
                                     label = {
                                         Text(
-                                            text = stringResource(dest.labelRes),
+                                            text = labelText,
                                             style = MaterialTheme.typography.labelSmall
                                         )
                                     },
@@ -323,6 +328,8 @@ private fun NovaAppRoot(
                                     session = session,
                                     taskContext = taskContext,
                                     savedMemoryCount = savedMemories.size,
+                                    learnedCommands = historyInsights.frequentCommands,
+                                    isArabic = isArabic,
                                     voiceState = voiceState,
                                     voiceRms = voiceRms,
                                     permissions = permissions,
@@ -358,6 +365,7 @@ private fun NovaAppRoot(
                                 HistoryScreen(
                                     items = history,
                                     memories = savedMemories,
+                                    isArabic = isArabic,
                                     onRerunCommand = { cmd ->
                                         navigateTo(ROUTE_HOME)
                                         viewModel.submitCommand(cmd)
@@ -374,9 +382,14 @@ private fun NovaAppRoot(
                                     settings = settings,
                                     providers = viewModel.allAiProviders,
                                     bubbleRunning = bubbleRunning,
+                                    insights = historyInsights,
+                                    savedMemoryCount = savedMemories.size,
+                                    totalToolsCount = viewModel.totalToolsCount,
                                     onOpenPermission = viewModel::openPermissionSettings,
                                     onRequestMicPermission = triggerVoice,
                                     onToggleBubble = handleToggleBubble,
+                                    onBubbleSizeChange = viewModel::setBubbleSizeDp,
+                                    onBubbleOpacityChange = viewModel::setBubbleOpacity,
                                     onToggleConfirmSensitive = viewModel::setConfirmSensitive,
                                     onToggleVoiceAutoExecute = viewModel::setVoiceAutoExecute,
                                     onSelectLanguage = viewModel::setLanguage

@@ -131,6 +131,43 @@ class NovaAccessibilityService : AccessibilityService() {
     }
 
     /**
+     * Classifies visible UI nodes into semantic groups so NOVA understands
+     * screen structure (inputs, clickable controls, scrollable views, and titles).
+     */
+    fun analyzeScreenStructure(): String {
+        val pkg = rootInActiveWindow?.packageName?.toString()
+            ?.ifBlank { _currentPackage.value }
+            ?: _currentPackage.value.ifBlank { "غير معروف" }
+        val nodes = readScreenNodes(maxNodes = 64)
+        if (nodes.isEmpty()) {
+            return "التطبيق: $pkg — لم أجد عناصر قابلة للقراءة (قد تكون الشاشة محمية أو فارغة)."
+        }
+        val editableCount = nodes.count { it.isEditable }
+        val scrollableCount = nodes.count { it.isScrollable }
+        val buttons = nodes.filter { it.isClickable }
+            .map { it.text.ifBlank { it.contentDescription } }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(6)
+        val headings = nodes.filter { !it.isEditable }
+            .map { it.text.ifBlank { it.contentDescription } }
+            .filter { it.length >= 10 }
+            .distinct()
+            .take(5)
+
+        val sb = StringBuilder()
+        sb.append("التطبيق الحالي: $pkg (${nodes.size} عنصر)\n")
+        sb.append("حقول الكتابة: $editableCount • مناطق قابلة للتمرير: $scrollableCount\n")
+        if (headings.isNotEmpty()) {
+            sb.append("أبرز العناوين:\n• ").append(headings.joinToString("\n• ")).append("\n")
+        }
+        if (buttons.isNotEmpty()) {
+            sb.append("أزرار قابلة للنقر:\n• ").append(buttons.joinToString("\n• "))
+        }
+        return sb.toString().trim()
+    }
+
+    /**
      * Intelligently locates the first substantive clickable result/video card
      * inside the main content area (skipping top chrome, search bars, and bottom nav).
      * Returns the extracted label of the clicked item if successful.

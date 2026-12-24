@@ -126,6 +126,24 @@ class AndroidToolEnvironment(
                     .replace("{{last_opened_title}}", context.lastOpenedTitle.ifBlank { context.lastSavedItem })
                 systemTools.composeMessage(recipient, resolvedMessage)
             }
+            NovaToolType.COPY_TEXT -> {
+                val raw = call.params["text"].orEmpty()
+                val resolved = raw
+                    .replace("{{last_opened_title}}", context.lastOpenedTitle.ifBlank { context.lastSavedItem })
+                    .trim()
+                systemTools.copyToClipboard(resolved)
+            }
+            NovaToolType.SHARE_TEXT -> {
+                val raw = call.params["text"].orEmpty()
+                val resolved = raw
+                    .replace("{{last_opened_title}}", context.lastOpenedTitle.ifBlank { context.lastSavedItem })
+                    .trim()
+                systemTools.shareText(resolved)
+            }
+            NovaToolType.OPEN_URL -> {
+                val url = call.params["url"].orEmpty()
+                systemTools.openWebsite(url).copy(capturedApp = "Browser")
+            }
             NovaToolType.READ_SCREEN -> {
                 if (service == null) {
                     ToolResult(
@@ -135,12 +153,12 @@ class AndroidToolEnvironment(
                         missingPermission = PermissionRequirement.ACCESSIBILITY
                     )
                 } else {
-                    val summary = service.summarizeScreen()
+                    val analysis = service.analyzeScreenStructure()
                     ToolResult(
                         success = true,
-                        messageAr = "تمت قراءة محتوى الشاشة بنجاح.",
-                        messageEn = "Screen read successfully.",
-                        detail = summary
+                        messageAr = "تم تحليل بنية الشاشة وعناصرها بنجاح.",
+                        messageEn = "Screen structure analyzed successfully.",
+                        detail = analysis
                     )
                 }
             }

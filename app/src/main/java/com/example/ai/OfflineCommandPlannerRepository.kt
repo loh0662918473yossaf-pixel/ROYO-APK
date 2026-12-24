@@ -103,24 +103,48 @@ class OfflineCommandPlannerRepository : AiRepository {
 
     internal fun splitCompoundClauses(command: String): List<String> {
         val separatorRegex = Regex(
-            "(?:\\s+ثم\\s+|\\s+وبعدها\\s+|\\s+وبعدين\\s+|\\s+بعد ذلك\\s+|\\s+وبعد ذلك\\s+|\\s+واحفظ\\s+|\\s+then\\s+|\\s+after that\\s+|\\s+and then\\s+|\\s*;\\s*)",
+            "(?:\\s+ثم\\s+|\\s+وبعدها\\s+|\\s+وبعدين\\s+|\\s+بعدين\\s+|\\s+بعد ذلك\\s+|\\s+وبعد ذلك\\s+|\\s+then\\s+|\\s+after that\\s+|\\s+and then\\s+|\\s*;\\s*)",
             RegexOption.IGNORE_CASE
         )
-        // Preserve "واحفظ" semantic cue by normalizing it to "ثم احفظ" first
-        val normalized = command
+        val normalizedDigits = normalizeDigits(command)
+        val normalized = normalizedDigits
             .replace(Regex("\\s+واحفظ\\s+"), " ثم احفظ ")
+            .replace(Regex("\\s+وانسخ\\s+"), " ثم انسخ ")
+            .replace(Regex("\\s+وشارك\\s+"), " ثم شارك ")
             .replace(Regex("\\s+وارسل\\s+"), " ثم ارسل ")
             .replace(Regex("\\s+وأرسل\\s+"), " ثم أرسل ")
             .replace(Regex("\\s+واقرأ\\s+"), " ثم اقرأ ")
             .replace(Regex("\\s+وإقرأ\\s+"), " ثم اقرأ ")
             .replace(Regex("\\s+ومرر\\s+"), " ثم مرر ")
+            .replace(Regex("\\s+وافتح\\s+"), " ثم افتح ")
+            .replace(Regex("\\s+وارفع\\s+"), " ثم ارفع ")
+            .replace(Regex("\\s+وخفف\\s+"), " ثم خفف ")
+            .replace(Regex("\\s+واضغط\\s+"), " ثم اضغط ")
             .replace(Regex("\\s+and save\\s+", RegexOption.IGNORE_CASE), " then save ")
+            .replace(Regex("\\s+and copy\\s+", RegexOption.IGNORE_CASE), " then copy ")
+            .replace(Regex("\\s+and share\\s+", RegexOption.IGNORE_CASE), " then share ")
             .replace(Regex("\\s+and open first\\s+", RegexOption.IGNORE_CASE), " then open first ")
 
         return normalized.split(separatorRegex)
             .map { it.trim().trimStart('و').trim().takeIf { c -> c.isNotEmpty() } ?: "" }
             .filter { it.isNotBlank() }
-            .ifEmpty { listOf(command.trim()) }
+            .ifEmpty { listOf(normalizedDigits.trim()) }
+    }
+
+    private fun normalizeDigits(input: String): String {
+        val arabicIndic = "٠١٢٣٤٥٦٧٨٩"
+        val persian = "۰۱۲۳۴۵۶۷۸۹"
+        val sb = StringBuilder(input.length)
+        for (ch in input) {
+            val ai = arabicIndic.indexOf(ch)
+            val pi = persian.indexOf(ch)
+            when {
+                ai >= 0 -> sb.append('0' + ai)
+                pi >= 0 -> sb.append('0' + pi)
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
     }
 
     private fun parseSingleClause(clause: String, languageCode: String, isFollowUp: Boolean): List<ToolCall> {
@@ -213,6 +237,63 @@ class OfflineCommandPlannerRepository : AiRepository {
                     tool = NovaToolType.RECALL_MEMORY,
                     titleAr = "استرجاع العناصر المحفوظة من ذاكرة NOVA",
                     titleEn = "Recall saved items from NOVA memory"
+                )
+            )
+            return out
+        }
+
+        // D2. Copy to clipboard (supports context reference "انسخ اسمه")
+        if (lower.startsWith("انسخ") || lower.startsWith("نسخ") || lower.startsWith("copy")) {
+            val explicit = extractAfterKeywords(raw, listOf("انسخ النص", "انسخ", "نسخ", "copy text", "copy"))
+            val text = if (explicit.isBlank() || explicit in listOf("اسمه", "العنوان", "الاسم", "it", "its name", "title", "name")) {
+                "{{last_opened_title}}"
+            } else {
+                explicit
+            }
+            out.add(
+                ToolCall(
+                    tool = NovaToolType.COPY_TEXT,
+                    titleAr = "نسخ إلى الحافظة",
+                    titleEn = "Copy to clipboard",
+                    params = mapOf("text" to text)
+                )
+            )
+            return out
+        }
+
+        // D3. Share text (sensitive confirmation gate)
+        if (lower.startsWith("شارك") || lower.startsWith("share")) {
+            val explicit = extractAfterKeywords(raw, listOf("شارك", "share"))
+            val text = if (explicit.isBlank() || explicit in listOf("اسمه", "العنوان", "الاسم", "it", "its name", "title", "name")) {
+                "{{last_opened_title}}"
+            } else {
+                explicit
+            }
+            out.add(
+                ToolCall(
+                    tool = NovaToolType.SHARE_TEXT,
+                    titleAr = "مشاركة النص أو العنوان",
+                    titleEn = "Share text or title",
+                    params = mapOf("text" to text),
+                    riskLevel = RiskLevel.SENSITIVE,
+                    confirmationPromptAr = "هل تريد فتح قائمة المشاركة بهذا النص؟\n\"$text\"",
+                    confirmationPromptEn = "Open Share sheet with this text?\n\"$text\""
+                )
+            )
+            return out
+        }
+
+        // D4. Open website / URL
+        val urlMatch = Regex("(https?://\\S+|\\b[a-zA-Z0-9-]+\\.(?:com|org|net|io|ai|app|dev|edu)\\S*)").find(raw)
+        if (urlMatch != null && (lower.contains("افتح") || lower.contains("موقع") || lower.contains("open") || lower.contains("http"))) {
+            val url = urlMatch.value
+            out.add(
+                ToolCall(
+                    tool = NovaToolType.OPEN_URL,
+                    titleAr = "فتح الموقع: $url",
+                    titleEn = "Open website: $url",
+                    params = mapOf("url" to url),
+                    verifyScreenChange = true
                 )
             )
             return out
@@ -419,6 +500,45 @@ class OfflineCommandPlannerRepository : AiRepository {
                         titleEn = "Take Screenshot",
                         params = mapOf("action" to "screenshot"),
                         requiredPermission = PermissionRequirement.ACCESSIBILITY
+                    )
+                )
+                return out
+            }
+            lower.contains("الإشعارات") || lower.contains("الاشعارات") || lower.contains("notifications") -> {
+                out.add(
+                    ToolCall(
+                        tool = NovaToolType.GLOBAL_ACTION,
+                        titleAr = "فتح لوحة الإشعارات",
+                        titleEn = "Open Notifications panel",
+                        params = mapOf("action" to "notifications"),
+                        requiredPermission = PermissionRequirement.ACCESSIBILITY,
+                        verifyScreenChange = true
+                    )
+                )
+                return out
+            }
+            lower.contains("الإعدادات السريعة") || lower.contains("quick settings") -> {
+                out.add(
+                    ToolCall(
+                        tool = NovaToolType.GLOBAL_ACTION,
+                        titleAr = "فتح الإعدادات السريعة",
+                        titleEn = "Open Quick Settings",
+                        params = mapOf("action" to "quick_settings"),
+                        requiredPermission = PermissionRequirement.ACCESSIBILITY,
+                        verifyScreenChange = true
+                    )
+                )
+                return out
+            }
+            lower.contains("التطبيقات الحديثة") || lower.contains("recent apps") || lower == "recents" -> {
+                out.add(
+                    ToolCall(
+                        tool = NovaToolType.GLOBAL_ACTION,
+                        titleAr = "عرض التطبيقات الحديثة",
+                        titleEn = "Open Recent Apps",
+                        params = mapOf("action" to "recents"),
+                        requiredPermission = PermissionRequirement.ACCESSIBILITY,
+                        verifyScreenChange = true
                     )
                 )
                 return out

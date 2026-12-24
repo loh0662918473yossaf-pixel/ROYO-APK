@@ -1,5 +1,6 @@
 package com.example.overlay
 
+import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
@@ -23,11 +24,13 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.NovaApplication
 import com.example.R
 import com.example.controller.AgentPhase
+import com.example.controller.NovaAccessibilityService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -40,7 +43,8 @@ import kotlin.math.abs
 
 /**
  * Real WindowManager draggable floating bubble overlay over other apps.
- * Dynamically reflects live NOVA AgentPhase via glowing border ring color.
+ * Supports customizable size/opacity, saved screen position, live AgentPhase ring color,
+ * and quick actions (Open, Voice, Read Screen, Back, Emergency Stop).
  */
 class NovaFloatingBubbleService : Service() {
 
@@ -52,6 +56,20 @@ class NovaFloatingBubbleService : Service() {
     private var menuRow: LinearLayout? = null
     private var params: WindowManager.LayoutParams? = null
     private var isMenuExpanded = false
+    private var currentRingColor: Int = Color.parseColor("#FF00E5FF")
+    private var currentBubbleSizeDp: Int = 58
+    private var currentBubbleOpacity: Float = 0.96f
+    private var isArabic: Boolean = true
+
+    private var openPill: TextView? = null
+    private var voicePill: TextView? = null
+    private var readPill: TextView? = null
+    private var backPill: TextView? = null
+    private var stopPill: TextView? = null
+
+    private val positionPrefs by lazy {
+        getSharedPreferences(PREFS_BUBBLE_POS, Context.MODE_PRIVATE)
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -63,6 +81,7 @@ class NovaFloatingBubbleService : Service() {
         startForeground(NOTIFICATION_ID, buildNotification())
         attachOverlayBubble()
         observeAgentPhase()
+        observeSettings()
         _isRunning.value = true
     }
 
@@ -99,17 +118,59 @@ class NovaFloatingBubbleService : Service() {
                     AgentPhase.FAILED, AgentPhase.CANCELLED -> "#FFFF4D6D"
                     AgentPhase.IDLE -> "#FF00E5FF"
                 }
-                val color = Color.parseColor(ringHex)
-                bubbleView?.background = GradientDrawable(
-                    GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(Color.parseColor("#E60B1A33"), Color.parseColor("#E6061020"))
-                ).apply {
-                    shape = GradientDrawable.OVAL
-                    setStroke(dp(2), color)
-                }
-                bubbleIcon?.setColorFilter(color)
+                currentRingColor = Color.parseColor(ringHex)
+                applyBubbleVisuals()
             }
         }
+    }
+
+    private fun observeSettings() {
+        val prefsRepo = (application as? NovaApplication)?.container?.preferencesRepository ?: return
+        serviceScope.launch {
+            prefsRepo.settingsFlow.collect { settings ->
+                currentBubbleSizeDp = settings.bubbleSizeDp.coerceIn(48, 74)
+                currentBubbleOpacity = settings.bubbleOpacity.coerceIn(0.45f, 1.0f)
+                isArabic = settings.languageCode != "en"
+                applyBubbleVisuals()
+                applyMenuLabels()
+            }
+        }
+    }
+
+    private fun applyBubbleVisuals() {
+        val bubble = bubbleView ?: return
+        val icon = bubbleIcon ?: return
+        val sizePx = dp(currentBubbleSizeDp)
+        val lp = bubble.layoutParams as? LinearLayout.LayoutParams
+        if (lp != null && (lp.width != sizePx || lp.height != sizePx)) {
+            lp.width = sizePx
+            lp.height = sizePx
+            bubble.layoutParams = lp
+        }
+        val pad = dp((currentBubbleSizeDp * 0.24f).toInt().coerceAtLeast(10))
+        icon.setPadding(pad, pad, pad, pad)
+        bubble.background = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(Color.parseColor("#E60B1A33"), Color.parseColor("#E6061020"))
+        ).apply {
+            shape = GradientDrawable.OVAL
+            setStroke(dp(2), currentRingColor)
+        }
+        bubble.alpha = currentBubbleOpacity
+        icon.setColorFilter(currentRingColor)
+        rootContainer?.let { root ->
+            params?.let { wmParams ->
+                runCatching { windowManager?.updateViewLayout(root, wmParams) }
+            }
+        }
+    }
+
+    private fun applyMenuLabels() {
+        openPill?.text = if (isArabic) "فتح" else "Open"
+        voicePill?.text = if (isArabic) "صوت" else "Voice"
+        readPill?.text = if (isArabic) "شاشة" else "Read"
+        backPill?.text = if (isArabic) "رجوع" else "Back"
+        stopPill?.text = if (isArabic) "إيقاف" else "Stop"
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -124,6 +185,9 @@ class NovaFloatingBubbleService : Service() {
             WindowManager.LayoutParams.TYPE_PHONE
         }
 
+        val savedX = positionPrefs.getInt(KEY_POS_X, dp(18)).coerceAtLeast(0)
+        val savedY = positionPrefs.getInt(KEY_POS_Y, dp(180)).coerceAtLeast(0)
+
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -132,8 +196,8 @@ class NovaFloatingBubbleService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dp(18)
-            y = dp(180)
+            x = savedX
+            y = savedY
         }
         params = lp
 
@@ -142,7 +206,7 @@ class NovaFloatingBubbleService : Service() {
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        val bubbleSize = dp(58)
+        val bubbleSize = dp(currentBubbleSizeDp)
         val bubble = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(bubbleSize, bubbleSize)
             background = GradientDrawable(
@@ -150,15 +214,16 @@ class NovaFloatingBubbleService : Service() {
                 intArrayOf(Color.parseColor("#E60B1A33"), Color.parseColor("#E6061020"))
             ).apply {
                 shape = GradientDrawable.OVAL
-                setStroke(dp(2), Color.parseColor("#FF00E5FF"))
+                setStroke(dp(2), currentRingColor)
             }
+            alpha = currentBubbleOpacity
             elevation = dp(10).toFloat()
             contentDescription = "NOVA AI Floating Bubble"
         }
 
         val icon = ImageView(this).apply {
             setImageResource(R.drawable.ic_nova_notification)
-            setColorFilter(Color.parseColor("#FF00E5FF"))
+            setColorFilter(currentRingColor)
             val pad = dp(14)
             setPadding(pad, pad, pad, pad)
             layoutParams = FrameLayout.LayoutParams(
@@ -171,8 +236,8 @@ class NovaFloatingBubbleService : Service() {
         val menu = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             visibility = View.GONE
-            val padH = dp(10)
-            val padV = dp(6)
+            val padH = dp(8)
+            val padV = dp(4)
             setPadding(padH, padV, padH, padV)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
@@ -187,18 +252,50 @@ class NovaFloatingBubbleService : Service() {
             layoutParams = mlp
         }
 
-        menu.addView(createActionPill("فتح", "#FF00E5FF") {
+        openPill = createActionPill(if (isArabic) "فتح" else "Open", "#FF00E5FF") {
             launchNova(autoVoice = false)
             toggleMenu()
-        })
-        menu.addView(createActionPill("صوت", "#FF2979FF") {
+        }.also { menu.addView(it) }
+
+        voicePill = createActionPill(if (isArabic) "صوت" else "Voice", "#FF2979FF") {
             launchNova(autoVoice = true)
             toggleMenu()
-        })
-        menu.addView(createActionPill("إيقاف", "#FFFF4D6D") {
+        }.also { menu.addView(it) }
+
+        readPill = createActionPill(if (isArabic) "شاشة" else "Read", "#FF00E6A8") {
+            val service = NovaAccessibilityService.instance.value
+            val message = if (service != null) {
+                service.analyzeScreenStructure().lines().take(4).joinToString("\n")
+            } else {
+                if (isArabic) {
+                    "فعّل خدمة Accessibility لقراءة الشاشة"
+                } else {
+                    "Enable Accessibility service to read screen"
+                }
+            }
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+            toggleMenu()
+        }.also { menu.addView(it) }
+
+        backPill = createActionPill(if (isArabic) "رجوع" else "Back", "#FFFFB74D") {
+            val service = NovaAccessibilityService.instance.value
+            if (service != null) {
+                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            } else {
+                Toast.makeText(
+                    this,
+                    if (isArabic) "فعّل خدمة Accessibility للرجوع" else "Enable Accessibility for Back",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            toggleMenu()
+        }.also { menu.addView(it) }
+
+        stopPill = createActionPill(if (isArabic) "إيقاف" else "Stop", "#FFFF4D6D") {
             (application as? NovaApplication)?.container?.toolExecutor?.stopImmediately()
             toggleMenu()
-        })
+        }.also { menu.addView(it) }
+
         menu.addView(createActionPill("×", "#FFB0BEC5") {
             stopSelf()
         })
@@ -225,14 +322,21 @@ class NovaFloatingBubbleService : Service() {
                     val dy = (event.rawY - touchY).toInt()
                     if (abs(dx) > 10 || abs(dy) > 10) {
                         moved = true
-                        currentParams.x = initialX + dx
-                        currentParams.y = initialY + dy
+                        currentParams.x = (initialX + dx).coerceAtLeast(0)
+                        currentParams.y = (initialY + dy).coerceAtLeast(0)
                         runCatching { wm.updateViewLayout(container, currentParams) }
                     }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!moved) toggleMenu()
+                    if (moved) {
+                        positionPrefs.edit()
+                            .putInt(KEY_POS_X, currentParams.x)
+                            .putInt(KEY_POS_Y, currentParams.y)
+                            .apply()
+                    } else {
+                        toggleMenu()
+                    }
                     true
                 }
                 else -> false
@@ -252,9 +356,9 @@ class NovaFloatingBubbleService : Service() {
         return TextView(this).apply {
             text = label
             setTextColor(Color.parseColor(colorHex))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            minHeight = dp(38)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setPadding(dp(9), dp(8), dp(9), dp(8))
+            minHeight = dp(42)
             gravity = Gravity.CENTER
             setOnClickListener { onClick() }
         }
@@ -282,6 +386,11 @@ class NovaFloatingBubbleService : Service() {
         bubbleView = null
         bubbleIcon = null
         menuRow = null
+        openPill = null
+        voicePill = null
+        readPill = null
+        backPill = null
+        stopPill = null
     }
 
     private fun createNotificationChannel() {
@@ -324,7 +433,7 @@ class NovaFloatingBubbleService : Service() {
             .setContentText(getString(R.string.bubble_notification_text))
             .setContentIntent(openPending)
             .setOngoing(true)
-            .addAction(0, "إيقاف التنفيذ", emergencyPending)
+            .addAction(0, if (isArabic) "إيقاف التنفيذ" else "Stop Task", emergencyPending)
             .addAction(0, getString(R.string.bubble_notification_stop), stopPending)
             .build()
     }
@@ -343,6 +452,9 @@ class NovaFloatingBubbleService : Service() {
         const val ACTION_STOP_SERVICE = "com.example.overlay.STOP_BUBBLE"
         const val ACTION_EMERGENCY_STOP = "com.example.overlay.EMERGENCY_STOP"
         const val EXTRA_START_VOICE = "extra_start_voice"
+        private const val PREFS_BUBBLE_POS = "nova_bubble_pos"
+        private const val KEY_POS_X = "pos_x"
+        private const val KEY_POS_Y = "pos_y"
 
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
