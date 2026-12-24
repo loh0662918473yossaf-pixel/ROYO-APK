@@ -63,6 +63,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.ai.configureAppCheck
 import com.example.overlay.NovaFloatingBubbleService
 import com.example.ui.components.NovaAmbientBackground
 import com.example.ui.components.SensitiveActionConfirmDialog
@@ -74,8 +75,8 @@ import com.example.ui.theme.NovaCyan
 import com.example.ui.theme.NovaDeepNavy
 import com.example.ui.theme.NovaObsidian
 import com.example.ui.theme.NovaTextMuted
-import com.example.ui.theme.NovaTextPrimary
 import com.example.ui.theme.NovaTheme
+import com.example.ui.viewmodel.NovaInteractionMode
 import com.example.ui.viewmodel.NovaViewModel
 
 private const val ROUTE_HOME = "nova_home"
@@ -102,12 +103,18 @@ private val NOVA_DESTINATIONS = listOf(
 class MainActivity : ComponentActivity() {
     private val viewModel: NovaViewModel by viewModels()
     private val pendingVoiceTrigger = mutableStateOf(false)
+    private val pendingChatMode = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // CRITICAL: Must run before setContent, ViewModels, or any Firebase AI call.
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         if (intent?.getBooleanExtra(NovaFloatingBubbleService.EXTRA_START_VOICE, false) == true) {
             pendingVoiceTrigger.value = true
+        }
+        if (intent?.getBooleanExtra(NovaFloatingBubbleService.EXTRA_LAUNCH_CHAT_MODE, false) == true) {
+            pendingChatMode.value = true
         }
 
         setContent {
@@ -115,7 +122,11 @@ class MainActivity : ComponentActivity() {
                 NovaAppRoot(
                     viewModel = viewModel,
                     shouldAutoStartVoice = pendingVoiceTrigger.value,
-                    onVoiceTriggerHandled = { pendingVoiceTrigger.value = false }
+                    shouldLaunchChatMode = pendingChatMode.value,
+                    onVoiceTriggerHandled = {
+                        pendingVoiceTrigger.value = false
+                        pendingChatMode.value = false
+                    }
                 )
             }
         }
@@ -123,6 +134,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.getBooleanExtra(NovaFloatingBubbleService.EXTRA_LAUNCH_CHAT_MODE, false)) {
+            pendingChatMode.value = true
+        }
         if (intent.getBooleanExtra(NovaFloatingBubbleService.EXTRA_START_VOICE, false)) {
             pendingVoiceTrigger.value = true
         }
@@ -133,6 +147,7 @@ class MainActivity : ComponentActivity() {
 private fun NovaAppRoot(
     viewModel: NovaViewModel,
     shouldAutoStartVoice: Boolean,
+    shouldLaunchChatMode: Boolean,
     onVoiceTriggerHandled: () -> Unit
 ) {
     val context = LocalContext.current
@@ -156,6 +171,9 @@ private fun NovaAppRoot(
     val savedMemories by viewModel.savedMemories.collectAsStateWithLifecycle()
     val taskContext by viewModel.taskContext.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val interactionMode by viewModel.interactionMode.collectAsStateWithLifecycle()
+    val isAiThinking by viewModel.isAiThinking.collectAsStateWithLifecycle()
+    val isSpeaking by viewModel.isSpeaking.collectAsStateWithLifecycle()
     val isArabic = settings.languageCode != "en"
 
     val micLauncher = rememberLauncherForActivityResult(
@@ -198,14 +216,21 @@ private fun NovaAppRoot(
         viewModel.toggleFloatingBubble(enable)
     }
 
-    LaunchedEffect(shouldAutoStartVoice) {
-        if (shouldAutoStartVoice) {
+    LaunchedEffect(shouldAutoStartVoice, shouldLaunchChatMode) {
+        if (shouldLaunchChatMode) {
+            viewModel.setInteractionMode(NovaInteractionMode.VOICE_CHAT)
+        } else if (shouldAutoStartVoice) {
+            viewModel.setInteractionMode(NovaInteractionMode.CONTROL)
+        }
+        if (shouldAutoStartVoice || shouldLaunchChatMode) {
             navController.navigate(ROUTE_HOME) {
                 popUpTo(navController.graph.findStartDestination().id) { saveState = true }
                 launchSingleTop = true
                 restoreState = true
             }
-            triggerVoice()
+            if (shouldAutoStartVoice) {
+                triggerVoice()
+            }
             onVoiceTriggerHandled()
         }
     }
@@ -330,13 +355,20 @@ private fun NovaAppRoot(
                                     savedMemoryCount = savedMemories.size,
                                     learnedCommands = historyInsights.frequentCommands,
                                     isArabic = isArabic,
+                                    interactionMode = interactionMode,
+                                    isAiThinking = isAiThinking,
+                                    isSpeaking = isSpeaking,
+                                    activeProviderId = settings.aiProviderId,
                                     voiceState = voiceState,
                                     voiceRms = voiceRms,
                                     permissions = permissions,
                                     bubbleRunning = bubbleRunning,
-                                    onSubmitCommand = viewModel::submitCommand,
+                                    onModeChange = viewModel::setInteractionMode,
+                                    onSubmitCommand = viewModel::submitInput,
                                     onVoiceOrbClick = triggerVoice,
                                     onStopClick = viewModel::stopImmediately,
+                                    onSpeakMessage = viewModel::speakMessage,
+                                    onStopSpeaking = viewModel::stopSpeaking,
                                     onClearContext = viewModel::clearTaskContext,
                                     onToggleBubble = { handleToggleBubble(!bubbleRunning) },
                                     onOpenPermission = viewModel::openPermissionSettings
@@ -367,6 +399,7 @@ private fun NovaAppRoot(
                                     memories = savedMemories,
                                     isArabic = isArabic,
                                     onRerunCommand = { cmd ->
+                                        viewModel.setInteractionMode(NovaInteractionMode.CONTROL)
                                         navigateTo(ROUTE_HOME)
                                         viewModel.submitCommand(cmd)
                                     },
@@ -390,6 +423,15 @@ private fun NovaAppRoot(
                                     onToggleBubble = handleToggleBubble,
                                     onBubbleSizeChange = viewModel::setBubbleSizeDp,
                                     onBubbleOpacityChange = viewModel::setBubbleOpacity,
+                                    onBubbleThemeChange = viewModel::setBubbleThemeColor,
+                                    onBubbleShapeChange = viewModel::setBubbleShape,
+                                    onBubbleEdgeSnapChange = viewModel::setBubbleEdgeSnap,
+                                    onBubbleIdleDimChange = viewModel::setBubbleIdleDim,
+                                    onBubbleActionToggle = viewModel::setBubbleActionVisibility,
+                                    onSelectAiProvider = viewModel::setAiProvider,
+                                    onToggleTts = viewModel::setTtsEnabled,
+                                    onTtsRateChange = viewModel::setTtsSpeechRate,
+                                    onToggleContinuousVoiceChat = viewModel::setContinuousVoiceChat,
                                     onToggleConfirmSensitive = viewModel::setConfirmSensitive,
                                     onToggleVoiceAutoExecute = viewModel::setVoiceAutoExecute,
                                     onSelectLanguage = viewModel::setLanguage

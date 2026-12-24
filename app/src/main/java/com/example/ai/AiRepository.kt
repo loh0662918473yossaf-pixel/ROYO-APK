@@ -1,5 +1,6 @@
 package com.example.ai
 
+import com.example.controller.ChatMessage
 import com.example.controller.ToolExecutionPlan
 
 data class AiProviderDescriptor(
@@ -13,9 +14,8 @@ data class AiProviderDescriptor(
 )
 
 /**
- * Switchable AI planning contract.
- * Every AI call in NOVA AI is routed through this single interface so
- * Gemini (via Firebase AI Logic) can be connected later without changing UI or tools.
+ * Switchable AI contract supporting both phone-control planning and
+ * streaming multi-turn voice/text chat via Firebase AI Logic (Gemini).
  */
 interface AiRepository {
     val activeProvider: AiProviderDescriptor
@@ -27,4 +27,15 @@ interface AiRepository {
         visibleScreenText: String,
         languageCode: String
     ): ToolExecutionPlan
+
+    suspend fun chatStream(
+        history: List<ChatMessage>,
+        userMessage: String,
+        currentForegroundPackage: String,
+        visibleScreenText: String,
+        languageCode: String,
+        onDelta: (accumulatedText: String) -> Unit
+    ): String {
+        throw UnsupportedOperationException("Voice/Text AI chat requires Gemini via Firebase AI Logic.")
+    }
 }

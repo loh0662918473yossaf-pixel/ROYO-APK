@@ -2,6 +2,7 @@ package com.example.ui.viewmodel
 
 import android.app.Application
 import android.media.AudioManager
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.NovaApplication
@@ -24,7 +25,9 @@ import com.example.data.SavedMemoryEntity
 import com.example.overlay.NovaFloatingBubbleService
 import com.example.permissions.NovaPermissionsSnapshot
 import com.example.voice.VoiceUiState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -33,6 +36,13 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private const val TAG = "NovaViewModel"
+
+enum class NovaInteractionMode {
+    CONTROL,
+    VOICE_CHAT
+}
 
 data class QuickDeviceTelemetry(
     val brightnessPercent: Int = 50,
@@ -77,8 +87,7 @@ fun computeHistoryInsights(items: List<CommandHistoryEntity>): HistoryInsights {
 class NovaViewModel(application: Application) : AndroidViewModel(application) {
     private val container = (application as NovaApplication).container
 
-    val aiProvider: AiProviderDescriptor = container.aiRepository.activeProvider
-    val allAiProviders: List<AiProviderDescriptor> = container.aiRepository.availableProviders
+    val allAiProviders: List<AiProviderDescriptor> = container.geminiRepository.availableProviders
 
     val settings: StateFlow<NovaSettings> = container.preferencesRepository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), NovaSettings())
@@ -99,9 +108,16 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
     val taskContext: StateFlow<AgentTaskContext> = container.toolExecutor.taskContext
     val voiceState: StateFlow<VoiceUiState> = container.voiceManager.state
     val voiceRms: StateFlow<Float> = container.voiceManager.rmsLevel
+    val isSpeaking: StateFlow<Boolean> = container.voiceReplyManager.isSpeaking
     val accessibilityConnected: StateFlow<Boolean> = NovaAccessibilityService.isConnected
     val currentForegroundPackage: StateFlow<String> = NovaAccessibilityService.currentPackage
     val bubbleRunning: StateFlow<Boolean> = NovaFloatingBubbleService.isRunning
+
+    private val _interactionMode = MutableStateFlow(NovaInteractionMode.CONTROL)
+    val interactionMode: StateFlow<NovaInteractionMode> = _interactionMode.asStateFlow()
+
+    private val _isAiThinking = MutableStateFlow(false)
+    val isAiThinking: StateFlow<Boolean> = _isAiThinking.asStateFlow()
 
     private val _permissions = MutableStateFlow(container.permissionManager.snapshot())
     val permissions: StateFlow<NovaPermissionsSnapshot> = _permissions.asStateFlow()
@@ -119,9 +135,9 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
         listOf(
             ChatMessage(
                 isUser = false,
-                text = "مرحباً، أنا NOVA AI. يمكنني الآن تنفيذ مهام متعددة الخطوات بحلقة (ملاحظة ← تحليل ← تنفيذ ← تحقق)، وقراءة الشاشة وفتح أول نتيجة وحفظ الأسماء في ذاكرتي.\nملاحظة: يعمل حالياً وكيل الأوامر المحلي (تجريبي) لأن إعداد Firebase غير مفعل، بينما أوامر التحكم بالهاتف تعمل فعلياً.",
-                statusLabel = "Offline Agent",
-                isPlaceholderNotice = true
+                text = "مرحباً! أنا NOVA AI، متصل الآن بنموذج Gemini Hydrogen المجاني (مع بديل تلقائي Gemini Flash-Lite).\nيمكنك اختيار «التحكم الذكي» لتنفيذ أوامر الهاتف، أو «محادثة صوتية مع AI» للتحدث مباشرة وسماع الرد بالصوت.",
+                statusLabel = "Gemini Hydrogen",
+                isPlaceholderNotice = false
             )
         )
     )
@@ -129,6 +145,10 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         refreshSystemState()
+    }
+
+    fun setInteractionMode(mode: NovaInteractionMode) {
+        _interactionMode.value = mode
     }
 
     fun refreshSystemState() {
@@ -147,28 +167,78 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun submitInput(rawInput: String) {
+        val text = rawInput.trim()
+        if (text.isEmpty()) return
+        when (_interactionMode.value) {
+            NovaInteractionMode.VOICE_CHAT -> sendAiChat(text)
+            NovaInteractionMode.CONTROL -> submitCommand(text)
+        }
+    }
+
     fun submitCommand(rawCommand: String) {
         val text = rawCommand.trim()
         if (text.isEmpty()) return
 
+        container.voiceReplyManager.stop()
         _messages.value = _messages.value + ChatMessage(isUser = true, text = text)
-        val lang = settings.value.languageCode
+        val currentSettings = settings.value
+        val lang = currentSettings.languageCode
         val isAr = lang != "en"
+        val repo = container.repositoryFor(currentSettings.aiProviderId)
 
         viewModelScope.launch {
-            val service = NovaAccessibilityService.instance.value
-            val screenText = service?.summarizeScreen(maxItems = 12).orEmpty()
-            val plan = container.aiRepository.planCommand(
-                userCommand = text,
-                currentForegroundPackage = currentForegroundPackage.value,
-                visibleScreenText = screenText,
-                languageCode = lang
-            )
+            _isAiThinking.value = true
+            val plan: ToolExecutionPlan = try {
+                val service = NovaAccessibilityService.instance.value
+                val screenText = service?.summarizeScreen(maxItems = 14).orEmpty()
+                repo.planCommand(
+                    userCommand = text,
+                    currentForegroundPackage = currentForegroundPackage.value,
+                    visibleScreenText = screenText,
+                    languageCode = lang
+                )
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Gemini planning timed out", e)
+                _isAiThinking.value = false
+                val msg = if (isAr) "انتهت مهلة الاتصال بـ Gemini. تحقق من الإنترنت وحاول مجدداً." else "Gemini timed out. Check connection and try again."
+                _messages.value = _messages.value + ChatMessage(isUser = false, text = msg, statusLabel = "Timeout", isError = true)
+                return@launch
+            } catch (e: CancellationException) {
+                _isAiThinking.value = false
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Gemini planning failed", e)
+                _isAiThinking.value = false
+                val msg = if (isAr) {
+                    "تعذر التواصل مع Gemini: ${e.localizedMessage ?: "خطأ غير معروف"}"
+                } else {
+                    "Gemini request failed: ${e.localizedMessage ?: "Unknown error"}"
+                }
+                _messages.value = _messages.value + ChatMessage(isUser = false, text = msg, statusLabel = "Gemini Error", isError = true)
+                return@launch
+            }
+            _isAiThinking.value = false
+
+            // Pure conversational answer (no device tool needed)
+            if (plan.steps.isEmpty()) {
+                val reply = if (isAr) plan.summaryAr else plan.summaryEn
+                _messages.value = _messages.value + ChatMessage(
+                    isUser = false,
+                    text = reply,
+                    statusLabel = plan.providerName,
+                    isPlaceholderNotice = plan.isPlaceholderAi
+                )
+                if (currentSettings.ttsEnabled) {
+                    container.voiceReplyManager.speak(reply, lang, currentSettings.ttsSpeechRate)
+                }
+                return@launch
+            }
 
             container.toolExecutor.startPlan(
                 plan = plan,
                 languageIsArabic = isAr,
-                confirmSensitiveActions = settings.value.confirmSensitiveActions,
+                confirmSensitiveActions = currentSettings.confirmSensitiveActions,
                 onFinished = { finalSession ->
                     refreshSystemState()
                     val summaryLine = when (finalSession.status) {
@@ -200,9 +270,99 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
                         planSteps = finalSession.steps,
                         isError = finalSession.status == SessionStatus.FAILED
                     )
+                    if (currentSettings.ttsEnabled) {
+                        container.voiceReplyManager.speak(summaryLine, lang, currentSettings.ttsSpeechRate)
+                    }
                 }
             )
         }
+    }
+
+    fun sendAiChat(userText: String) {
+        val text = userText.trim()
+        if (text.isEmpty()) return
+
+        container.voiceReplyManager.stop()
+        val priorHistory = _messages.value
+        val placeholderReply = ChatMessage(
+            isUser = false,
+            text = "",
+            statusLabel = "Gemini Hydrogen"
+        )
+        _messages.value = priorHistory + ChatMessage(isUser = true, text = text) + placeholderReply
+
+        val currentSettings = settings.value
+        val lang = currentSettings.languageCode
+        val isAr = lang != "en"
+
+        viewModelScope.launch {
+            _isAiThinking.value = true
+            try {
+                val service = NovaAccessibilityService.instance.value
+                val screenText = service?.summarizeScreen(maxItems = 12).orEmpty()
+                val fullReply = container.geminiRepository.chatStream(
+                    history = priorHistory,
+                    userMessage = text,
+                    currentForegroundPackage = currentForegroundPackage.value,
+                    visibleScreenText = screenText,
+                    languageCode = lang,
+                    onDelta = { partial ->
+                        updateMessageText(placeholderReply.id, partial, isError = false)
+                    }
+                )
+                if (fullReply.isBlank()) {
+                    val emptyMsg = if (isAr) "عاد النموذج برد فارغ. حاول مرة أخرى." else "Model returned an empty response."
+                    updateMessageText(placeholderReply.id, emptyMsg, isError = true)
+                } else {
+                    updateMessageText(placeholderReply.id, fullReply, isError = false)
+                    if (currentSettings.ttsEnabled) {
+                        container.voiceReplyManager.speak(
+                            text = fullReply,
+                            languageCode = lang,
+                            speechRate = currentSettings.ttsSpeechRate,
+                            onComplete = {
+                                if (currentSettings.continuousVoiceChat &&
+                                    _interactionMode.value == NovaInteractionMode.VOICE_CHAT
+                                ) {
+                                    startVoiceRecognition()
+                                }
+                            }
+                        )
+                    }
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Voice chat timed out", e)
+                val msg = if (isAr) "انتهت مهلة الرد. حاول التحدث مجدداً." else "AI reply timed out. Please try again."
+                updateMessageText(placeholderReply.id, msg, isError = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Voice chat failed", e)
+                val msg = if (isAr) {
+                    "تعذر الرد عبر Gemini: ${e.localizedMessage ?: "خطأ غير معروف"}"
+                } else {
+                    "Gemini chat error: ${e.localizedMessage ?: "Unknown error"}"
+                }
+                updateMessageText(placeholderReply.id, msg, isError = true)
+            } finally {
+                _isAiThinking.value = false
+            }
+        }
+    }
+
+    private fun updateMessageText(id: String, newText: String, isError: Boolean) {
+        _messages.value = _messages.value.map { msg ->
+            if (msg.id == id) msg.copy(text = newText, isError = isError) else msg
+        }
+    }
+
+    fun speakMessage(text: String) {
+        val s = settings.value
+        container.voiceReplyManager.speak(text, s.languageCode, s.ttsSpeechRate)
+    }
+
+    fun stopSpeaking() {
+        container.voiceReplyManager.stop()
     }
 
     fun runDirectTool(call: ToolCall) {
@@ -229,7 +389,9 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun stopImmediately() {
         container.voiceManager.stopListening()
+        container.voiceReplyManager.stop()
         container.toolExecutor.stopImmediately()
+        _isAiThinking.value = false
     }
 
     fun clearTaskContext() {
@@ -237,9 +399,12 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startVoiceRecognition() {
+        container.voiceReplyManager.stop()
         val lang = settings.value.languageCode
         container.voiceManager.startListening(lang) { recognized ->
-            if (settings.value.voiceAutoExecute) {
+            if (_interactionMode.value == NovaInteractionMode.VOICE_CHAT) {
+                sendAiChat(recognized)
+            } else if (settings.value.voiceAutoExecute) {
                 submitCommand(recognized)
             } else {
                 _messages.value = _messages.value + ChatMessage(isUser = true, text = recognized)
@@ -365,12 +530,29 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { container.preferencesRepository.setLanguage(code) }
     }
 
+    fun setAiProvider(providerId: String) {
+        viewModelScope.launch { container.preferencesRepository.setAiProvider(providerId) }
+    }
+
     fun setConfirmSensitive(enabled: Boolean) {
         viewModelScope.launch { container.preferencesRepository.setConfirmSensitiveActions(enabled) }
     }
 
     fun setVoiceAutoExecute(enabled: Boolean) {
         viewModelScope.launch { container.preferencesRepository.setVoiceAutoExecute(enabled) }
+    }
+
+    fun setTtsEnabled(enabled: Boolean) {
+        if (!enabled) container.voiceReplyManager.stop()
+        viewModelScope.launch { container.preferencesRepository.setTtsEnabled(enabled) }
+    }
+
+    fun setTtsSpeechRate(rate: Float) {
+        viewModelScope.launch { container.preferencesRepository.setTtsSpeechRate(rate) }
+    }
+
+    fun setContinuousVoiceChat(enabled: Boolean) {
+        viewModelScope.launch { container.preferencesRepository.setContinuousVoiceChat(enabled) }
     }
 
     fun setHapticFeedback(enabled: Boolean) {
@@ -385,8 +567,29 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { container.preferencesRepository.setBubbleOpacity(opacity) }
     }
 
+    fun setBubbleThemeColor(theme: String) {
+        viewModelScope.launch { container.preferencesRepository.setBubbleThemeColor(theme) }
+    }
+
+    fun setBubbleShape(shape: String) {
+        viewModelScope.launch { container.preferencesRepository.setBubbleShape(shape) }
+    }
+
+    fun setBubbleEdgeSnap(enabled: Boolean) {
+        viewModelScope.launch { container.preferencesRepository.setBubbleEdgeSnap(enabled) }
+    }
+
+    fun setBubbleIdleDim(enabled: Boolean) {
+        viewModelScope.launch { container.preferencesRepository.setBubbleIdleDim(enabled) }
+    }
+
+    fun setBubbleActionVisibility(action: String, visible: Boolean) {
+        viewModelScope.launch { container.preferencesRepository.setBubbleActionVisibility(action, visible) }
+    }
+
     override fun onCleared() {
         container.voiceManager.stopListening()
+        container.voiceReplyManager.shutdown()
         super.onCleared()
     }
 }

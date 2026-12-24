@@ -36,10 +36,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BubbleChart
-import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Icon
@@ -61,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
@@ -76,6 +81,7 @@ import com.example.controller.ChatMessage
 import com.example.controller.ExecutionSessionState
 import com.example.controller.PermissionRequirement
 import com.example.controller.SessionStatus
+import com.example.controller.StepStatus
 import com.example.permissions.NovaPermissionsSnapshot
 import com.example.ui.components.ActiveTaskContextCard
 import com.example.ui.components.AgentLoopIndicator
@@ -96,7 +102,7 @@ import com.example.ui.theme.NovaTextMuted
 import com.example.ui.theme.NovaTextPrimary
 import com.example.ui.theme.NovaTextSecondary
 import com.example.ui.theme.NovaWarning
-import com.example.controller.StepStatus
+import com.example.ui.viewmodel.NovaInteractionMode
 import com.example.voice.VoiceUiState
 
 private val QUICK_COMMANDS_AR = listOf(
@@ -105,8 +111,7 @@ private val QUICK_COMMANDS_AR = listOf(
     "فعّل وضع عدم الإزعاج",
     "ماذا حفظت؟",
     "اقرأ الشاشة الحالية",
-    "افتح Free Fire",
-    "اكتب رسالة إلى صديقي"
+    "افتح الإشعارات"
 )
 
 private val QUICK_COMMANDS_EN = listOf(
@@ -118,6 +123,20 @@ private val QUICK_COMMANDS_EN = listOf(
     "Open notifications"
 )
 
+private val QUICK_CHAT_AR = listOf(
+    "اقترح لي خطة سريعة لتنظيم يومي",
+    "لخّص ما يظهر على الشاشة الآن",
+    "كيف أحافظ على بطارية الهاتف لفترة أطول؟",
+    "تحدث معي بالإنجليزية لتطوير لغتي"
+)
+
+private val QUICK_CHAT_EN = listOf(
+    "Give me a quick plan to organize my day",
+    "Summarize what is on my screen right now",
+    "How can I extend my phone battery life?",
+    "Help me practice spoken Arabic"
+)
+
 @Composable
 fun HomeScreen(
     messages: List<ChatMessage>,
@@ -126,13 +145,20 @@ fun HomeScreen(
     savedMemoryCount: Int,
     learnedCommands: List<String> = emptyList(),
     isArabic: Boolean = true,
+    interactionMode: NovaInteractionMode = NovaInteractionMode.CONTROL,
+    isAiThinking: Boolean = false,
+    isSpeaking: Boolean = false,
+    activeProviderId: String = "firebase_gemini",
     voiceState: VoiceUiState,
     voiceRms: Float,
     permissions: NovaPermissionsSnapshot,
     bubbleRunning: Boolean,
+    onModeChange: (NovaInteractionMode) -> Unit = {},
     onSubmitCommand: (String) -> Unit,
     onVoiceOrbClick: () -> Unit,
     onStopClick: () -> Unit,
+    onSpeakMessage: (String) -> Unit = {},
+    onStopSpeaking: () -> Unit = {},
     onClearContext: () -> Unit,
     onToggleBubble: () -> Unit,
     onOpenPermission: (PermissionRequirement) -> Unit,
@@ -144,6 +170,8 @@ fun HomeScreen(
     val isExecuting = session.status == SessionStatus.RUNNING ||
         session.status == SessionStatus.AWAITING_CONFIRMATION ||
         session.status == SessionStatus.PLANNING
+    val isChatMode = interactionMode == NovaInteractionMode.VOICE_CHAT
+    val isGeminiActive = activeProviderId != "offline_planner"
 
     LaunchedEffect(messages.size, session.status) {
         if (messages.isNotEmpty()) {
@@ -180,23 +208,23 @@ fun HomeScreen(
                 ) {
                     AsyncImage(
                         model = R.drawable.img_hero_glass_horizon_1798131730298,
-                        contentDescription = "خلفية NOVA",
+                        contentDescription = if (isArabic) "خلفية NOVA" else "NOVA hero background",
                         placeholder = previewHero,
                         error = previewHero,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(146.dp)
+                            .height(148.dp)
                     )
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(146.dp)
+                            .height(148.dp)
                             .background(
                                 Brush.verticalGradient(
                                     listOf(
                                         NovaObsidian.copy(alpha = 0.22f),
-                                        NovaObsidian.copy(alpha = 0.88f)
+                                        NovaObsidian.copy(alpha = 0.90f)
                                     )
                                 )
                             )
@@ -218,9 +246,13 @@ fun HomeScreen(
                                         color = NovaTextPrimary
                                     )
                                     Text(
-                                        text = if (isArabic) "وكيل التحكم الذكي بالهاتف" else "Intelligent Phone Control Agent",
+                                        text = if (isGeminiActive) {
+                                            if (isArabic) "مدعوم بـ Gemini Hydrogen المجاني" else "Powered by Gemini Hydrogen (Free)"
+                                        } else {
+                                            if (isArabic) "الوضع المحلي (بدون إنترنت)" else "Local Offline Mode"
+                                        },
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = NovaCyan
+                                        color = if (isGeminiActive) NovaSuccess else NovaCyan
                                     )
                                 }
                                 Surface(
@@ -242,15 +274,15 @@ fun HomeScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.BubbleChart,
-                                            contentDescription = if (isArabic) "الفقاعة العائمة" else "Floating Bubble",
+                                            contentDescription = if (isArabic) "الكرة العائمة" else "Floating Bubble",
                                             tint = if (bubbleRunning) NovaCyan else NovaTextPrimary,
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Text(
                                             text = if (bubbleRunning) {
-                                                if (isArabic) "الفقاعة نشطة" else "Bubble On"
+                                                if (isArabic) "الكرة نشطة" else "Bubble On"
                                             } else {
-                                                if (isArabic) "تفعيل الفقاعة" else "Enable Bubble"
+                                                if (isArabic) "الكرة العائمة" else "Bubble"
                                             },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = if (bubbleRunning) NovaCyan else NovaTextPrimary
@@ -296,33 +328,33 @@ fun HomeScreen(
                 }
             }
 
-            // Honest AI Provider Notice Banner
+            // Segmented Mode Switcher: Phone Control vs Live AI Voice Chat
             item {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = NovaWarning.copy(alpha = 0.10f),
-                    border = BorderStroke(1.dp, NovaWarning.copy(alpha = 0.35f)),
+                    shape = RoundedCornerShape(50),
+                    color = NovaGlassFill,
+                    border = BorderStroke(1.dp, NovaGlassBorderSubtle),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Info,
-                            contentDescription = if (isArabic) "تنبيه الذكاء الاصطناعي" else "AI notice",
-                            tint = NovaWarning,
-                            modifier = Modifier.size(18.dp)
+                        ModeSegmentButton(
+                            selected = !isChatMode,
+                            label = if (isArabic) "تحكم ذكي بالهاتف" else "Phone Control",
+                            icon = Icons.Rounded.TouchApp,
+                            accent = NovaCyan,
+                            onClick = { onModeChange(NovaInteractionMode.CONTROL) },
+                            modifier = Modifier.weight(1f).testTag("mode_control_button")
                         )
-                        Text(
-                            text = if (isArabic) {
-                                "وكيل الأوامر المحلي (تجريبي): يتطلب ربط Gemini السحابي تفعيل Firebase AI Logic. محرك التنفيذ (Observe → Think → Act → Verify) والتحكم بالهاتف وقراءة الشاشة والذاكرة تعمل فعلياً."
-                            } else {
-                                "Local Command Agent (Experimental): Cloud Gemini requires Firebase AI Logic. The Observe → Think → Act → Verify loop, phone controls, screen reader, and memory work on-device."
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = NovaTextPrimary
+                        ModeSegmentButton(
+                            selected = isChatMode,
+                            label = if (isArabic) "محادثة صوتية AI" else "AI Voice Chat",
+                            icon = Icons.Rounded.RecordVoiceOver,
+                            accent = Color(0xFF9D6BFF),
+                            onClick = { onModeChange(NovaInteractionMode.VOICE_CHAT) },
+                            modifier = Modifier.weight(1f).testTag("mode_voice_chat_button")
                         )
                     }
                 }
@@ -337,29 +369,77 @@ fun HomeScreen(
                 ) {
                     NovaVoiceOrb(
                         isListening = isListening,
-                        isExecuting = isExecuting,
+                        isExecuting = isExecuting || isAiThinking,
                         phase = session.currentPhase,
-                        rmsLevel = voiceRms,
-                        onClick = if (isExecuting) onStopClick else onVoiceOrbClick
+                        rmsLevel = if (isSpeaking) 0.55f else voiceRms,
+                        onClick = if (isExecuting || isAiThinking) onStopClick else onVoiceOrbClick
                     )
 
-                    val orbCaption = when (voiceState) {
-                        is VoiceUiState.Listening -> if (isArabic) "جارٍ الاستماع لأمرك الآن..." else "Listening for your command..."
-                        is VoiceUiState.Partial -> voiceState.text
-                        is VoiceUiState.Error -> voiceState.message
-                        is VoiceUiState.Idle -> if (isExecuting) {
-                            if (isArabic) "المرحلة الحالية: ${session.currentPhase.labelAr}" else "Phase: ${session.currentPhase.labelEn}"
+                    val orbCaption = when {
+                        isAiThinking -> if (isArabic) "Gemini يفكر الآن..." else "Gemini is thinking..."
+                        isSpeaking -> if (isArabic) "NOVA يتحدث الآن — اضغط لإيقاف الصوت" else "NOVA is speaking — tap to mute"
+                        voiceState is VoiceUiState.Listening -> if (isArabic) {
+                            if (isChatMode) "تحدث بحرية مع Gemini..." else "جارٍ الاستماع لأمرك الآن..."
                         } else {
-                            if (isArabic) "اضغط للتحدث مع NOVA بالعربية أو الإنجليزية" else "Tap to speak with NOVA in English or Arabic"
+                            if (isChatMode) "Speak freely with Gemini..." else "Listening for your command..."
+                        }
+                        voiceState is VoiceUiState.Partial -> voiceState.text
+                        voiceState is VoiceUiState.Error -> voiceState.message
+                        isExecuting -> if (isArabic) {
+                            "المرحلة الحالية: ${session.currentPhase.labelAr}"
+                        } else {
+                            "Phase: ${session.currentPhase.labelEn}"
+                        }
+                        else -> if (isArabic) {
+                            if (isChatMode) "اضغط للتحدث مباشرة مع Gemini وسماع الرد الصوتي"
+                            else "اضغط لنطق أمر للتحكم بالهاتف عبر Gemini"
+                        } else {
+                            if (isChatMode) "Tap to talk live with Gemini & hear spoken replies"
+                            else "Tap to speak a phone-control command"
                         }
                     }
                     Text(
                         text = orbCaption,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = if (voiceState is VoiceUiState.Error) NovaDanger else NovaTextSecondary,
+                        color = when {
+                            voiceState is VoiceUiState.Error -> NovaDanger
+                            isAiThinking -> NovaCyan
+                            isSpeaking -> NovaSuccess
+                            else -> NovaTextSecondary
+                        },
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
+
+                    AnimatedVisibility(
+                        visible = isSpeaking,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = NovaSuccess.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, NovaSuccess.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable(onClick = onStopSpeaking)
+                                .testTag("stop_speaking_chip")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = NovaSuccess, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = if (isArabic) "إيقاف قراءة الرد" else "Stop Speaking",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = NovaSuccess
+                                )
+                                Icon(Icons.Rounded.VolumeOff, contentDescription = null, tint = NovaSuccess, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
 
                     AnimatedVisibility(
                         visible = isExecuting,
@@ -378,7 +458,7 @@ fun HomeScreen(
             }
 
             // Active Task Context Memory Card
-            if (taskContext.hasActiveContext) {
+            if (taskContext.hasActiveContext && !isChatMode) {
                 item {
                     ActiveTaskContextCard(
                         context = taskContext,
@@ -388,7 +468,7 @@ fun HomeScreen(
             }
 
             // Live Tool Execution Plan Card
-            if (session.steps.isNotEmpty()) {
+            if (session.steps.isNotEmpty() && !isChatMode) {
                 item {
                     GlassCard(
                         strong = true,
@@ -504,7 +584,7 @@ fun HomeScreen(
                                 if (step.missingPermission != null && step.missingPermission != PermissionRequirement.NONE) {
                                     AssistChip(
                                         onClick = { onOpenPermission(step.missingPermission) },
-                                        label = { Text("منح الصلاحية الآن") },
+                                        label = { Text(if (isArabic) "منح الصلاحية الآن" else "Grant Permission") },
                                         leadingIcon = {
                                             Icon(
                                                 Icons.Rounded.Security,
@@ -527,8 +607,8 @@ fun HomeScreen(
                 }
             }
 
-            // Learned frequent commands from real Room history
-            if (learnedCommands.isNotEmpty()) {
+            // Learned frequent commands
+            if (learnedCommands.isNotEmpty() && !isChatMode) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
@@ -569,12 +649,21 @@ fun HomeScreen(
                 }
             }
 
-            // Quick Compound Command Suggestions
+            // Quick Suggestions based on current mode
             item {
-                val quickCommands = if (isArabic) QUICK_COMMANDS_AR else QUICK_COMMANDS_EN
+                val quickList = when {
+                    isChatMode && isArabic -> QUICK_CHAT_AR
+                    isChatMode -> QUICK_CHAT_EN
+                    isArabic -> QUICK_COMMANDS_AR
+                    else -> QUICK_COMMANDS_EN
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = if (isArabic) "أوامر ذكية متعددة الخطوات" else "Smart Multi-Step Commands",
+                        text = if (isChatMode) {
+                            if (isArabic) "جرّب التحدث مع Gemini" else "Ask Gemini Anything"
+                        } else {
+                            if (isArabic) "أوامر ذكية متعددة الخطوات" else "Smart Multi-Step Commands"
+                        },
                         style = MaterialTheme.typography.labelLarge,
                         color = NovaTextSecondary
                     )
@@ -584,11 +673,14 @@ fun HomeScreen(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        quickCommands.forEach { cmd ->
+                        quickList.forEach { cmd ->
                             Surface(
                                 shape = RoundedCornerShape(50),
                                 color = NovaGlassFill,
-                                border = BorderStroke(1.dp, NovaGlassBorderSubtle),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isChatMode) Color(0xFF9D6BFF).copy(alpha = 0.4f) else NovaGlassBorderSubtle
+                                ),
                                 modifier = Modifier
                                     .height(48.dp)
                                     .clickable { onSubmitCommand(cmd) }
@@ -600,7 +692,7 @@ fun HomeScreen(
                                     Text(
                                         text = cmd,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = NovaCyan,
+                                        color = if (isChatMode) Color(0xFFD0B8FF) else NovaCyan,
                                         maxLines = 1
                                     )
                                 }
@@ -612,7 +704,11 @@ fun HomeScreen(
 
             // Conversation Feed
             items(messages.reversed(), key = { it.id }) { msg ->
-                ChatBubble(message = msg)
+                ChatBubble(
+                    message = msg,
+                    isArabic = isArabic,
+                    onSpeak = { onSpeakMessage(msg.text) }
+                )
             }
         }
 
@@ -629,10 +725,11 @@ fun HomeScreen(
                 onValueChange = { inputText = it },
                 placeholder = {
                     Text(
-                        text = if (isArabic) {
-                            "مثال: افتح يوتيوب وابحث عن ألعاب Android ثم افتح أول فيديو"
+                        text = if (isChatMode) {
+                            if (isArabic) "تحدث أو اكتب سؤالك لـ Gemini..." else "Talk or type your message to Gemini..."
                         } else {
-                            "Ex: Open YouTube and search Android games then open first video"
+                            if (isArabic) "مثال: افتح يوتيوب وابحث عن ألعاب Android ثم افتح أول فيديو"
+                            else "Ex: Open YouTube and search Android games then open first video"
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = NovaTextMuted,
@@ -645,7 +742,7 @@ fun HomeScreen(
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = NovaGlassFill,
                     unfocusedContainerColor = NovaGlassFill,
-                    focusedBorderColor = NovaCyan,
+                    focusedBorderColor = if (isChatMode) Color(0xFF9D6BFF) else NovaCyan,
                     unfocusedBorderColor = NovaGlassBorderSubtle,
                     focusedTextColor = NovaTextPrimary,
                     unfocusedTextColor = NovaTextPrimary,
@@ -670,13 +767,13 @@ fun HomeScreen(
                 modifier = Modifier
                     .clip(CircleShape)
                     .background(if (isListening) NovaCyan else NovaGlassFill)
-                    .border(1.dp, NovaCyan.copy(alpha = 0.6f), CircleShape)
+                    .border(1.dp, (if (isChatMode) Color(0xFF9D6BFF) else NovaCyan).copy(alpha = 0.7f), CircleShape)
                     .testTag("composer_mic_button")
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Mic,
                     contentDescription = if (isArabic) "إدخال صوتي" else "Voice input",
-                    tint = if (isListening) NovaObsidian else NovaCyan
+                    tint = if (isListening) NovaObsidian else if (isChatMode) Color(0xFF9D6BFF) else NovaCyan
                 )
             }
 
@@ -689,12 +786,17 @@ fun HomeScreen(
                 },
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(NovaCyan, NovaElectricBlue)))
+                    .background(
+                        Brush.linearGradient(
+                            if (isChatMode) listOf(Color(0xFF9D6BFF), NovaElectricBlue)
+                            else listOf(NovaCyan, NovaElectricBlue)
+                        )
+                    )
                     .testTag("send_command_button")
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.Send,
-                    contentDescription = if (isArabic) "إرسال الأمر" else "Send command",
+                    contentDescription = if (isArabic) "إرسال" else "Send",
                     tint = NovaObsidian
                 )
             }
@@ -703,7 +805,51 @@ fun HomeScreen(
 }
 
 @Composable
-private fun ChatBubble(message: ChatMessage) {
+private fun ModeSegmentButton(
+    selected: Boolean,
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = if (selected) accent.copy(alpha = 0.22f) else Color.Transparent,
+        border = if (selected) BorderStroke(1.dp, accent.copy(alpha = 0.7f)) else null,
+        modifier = modifier
+            .height(48.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (selected) accent else NovaTextSecondary,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.size(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (selected) accent else NovaTextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChatBubble(
+    message: ChatMessage,
+    isArabic: Boolean,
+    onSpeak: () -> Unit
+) {
     val isUser = message.isUser
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -740,16 +886,32 @@ private fun ChatBubble(message: ChatMessage) {
                 .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             if (!isUser && !message.statusLabel.isNullOrBlank()) {
-                Text(
-                    text = message.statusLabel + if (message.isPlaceholderNotice) " • يتطلب Firebase للذكاء السحابي" else "",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (message.isPlaceholderNotice) NovaWarning else NovaCyan,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(modifier = Modifier.height(3.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = message.statusLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (message.isError) NovaDanger else if (message.isPlaceholderNotice) NovaWarning else NovaSuccess,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (message.text.isNotBlank() && !message.isError) {
+                        IconButton(onClick = onSpeak) {
+                            Icon(
+                                imageVector = Icons.Rounded.VolumeUp,
+                                contentDescription = if (isArabic) "استماع للرد" else "Speak reply",
+                                tint = NovaCyan,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
             }
             Text(
-                text = message.text,
+                text = message.text.ifBlank { if (isArabic) "جارٍ الكتابة..." else "Thinking..." },
                 style = MaterialTheme.typography.bodyLarge,
                 color = if (message.isError) NovaDanger else NovaTextPrimary
             )

@@ -17,25 +17,25 @@ class OfflineCommandPlannerRepository : AiRepository {
 
     override val activeProvider: AiProviderDescriptor = AiProviderDescriptor(
         id = "offline_planner",
-        nameAr = "وكيل الأوامر المحلي (تجريبي)",
-        nameEn = "Offline Agent Planner (Placeholder)",
+        nameAr = "وكيل الأوامر المحلي (بدون إنترنت)",
+        nameEn = "Offline Agent Planner (Local)",
         isAvailable = true,
         requiresFirebase = false,
-        statusNoteAr = "يعمل محلياً بتقسيم المهام المتعددة وحلقة تحقق — يتطلب Gemini السحابي تفعيل Firebase AI Logic.",
-        statusNoteEn = "Runs locally with multi-step planning and verification — Cloud Gemini requires Firebase AI Logic."
+        statusNoteAr = "يعمل محلياً بدون إنترنت بتقسيم المهام الشائعة وحلقة تحقق.",
+        statusNoteEn = "Works offline locally for common multi-step commands with verification."
     )
 
     override val availableProviders: List<AiProviderDescriptor> = listOf(
-        activeProvider,
         AiProviderDescriptor(
-            id = "firebase_gemini",
-            nameAr = "Gemini (عبر Firebase AI Logic)",
-            nameEn = "Gemini (Firebase AI Logic)",
-            isAvailable = false,
+            id = FirebaseGeminiRepository.PROVIDER_ID,
+            nameAr = "Gemini Hydrogen (مجاني عبر Firebase)",
+            nameEn = "Gemini Hydrogen (Free via Firebase)",
+            isAvailable = true,
             requiresFirebase = true,
-            statusNoteAr = "غير مفعل لأن إعداد Firebase تم رفضه. يمكنك تفعيله لاحقاً لربط Gemini مباشرة دون مفتاح API.",
-            statusNoteEn = "Not connected because Firebase setup was declined. Enable Firebase later to connect Gemini without an API key."
-        )
+            statusNoteAr = "الأفضل للفهم الحر والمحادثة الصوتية والتحكم الذكي بالهاتف — بدون مفتاح API.",
+            statusNoteEn = "Best for natural language understanding, voice chat, and smart phone control — no API key needed."
+        ),
+        activeProvider
     )
 
     override suspend fun planCommand(
